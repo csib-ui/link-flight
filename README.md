@@ -1,3 +1,9 @@
-# Link's flight field
+# Link and Chloe
 
-A small browser flying game. Open `index.html` through any web host (GitHub Pages works). On an iPad: open the page in Safari, tap Share, then "Add to Home Screen" to play full screen.
+Two browser games, one site.
+
+- `index.html` is the character chooser.
+- `link.html` is Link's flight field.
+- `chloe.html` is Chloe and the Cloud Kingdom.
+
+Host on GitHub Pages. On an iPad, open in Safari, tap Share, then Add to Home Screen.
