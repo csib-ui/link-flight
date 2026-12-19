@@ -179,7 +179,7 @@ body.playing .cpad{display:block}body.playing:not(.touch) #help{left:max(124px,c
     <svg class="on-i" viewBox="0 0 24 24" fill="none" stroke="#2c1d52" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
     <svg class="off-i" viewBox="0 0 24 24" fill="none" stroke="#2c1d52" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4Z"/><path d="m17 9 5 6m0-6-5 6"/></svg></button></div>
   <div class="hud" id="toast"></div>
-  <div class="hud" id="help"><b>WASD</b> move &nbsp;<b>Shift</b> sprint &nbsp;<b>Space</b> leap, tap again to hop, tap once more to FLY (hold to climb)<br><b>E</b> hold for horn magic &nbsp;<b>R</b> bake, talk, build &nbsp;<b>C</b> journal &nbsp;<b>Arrows</b> turn camera &nbsp;<b>X</b> wireframe &nbsp;<b>M</b> sound &nbsp;<b>Circle</b> (lower left) Explore, Build, Bake</div>
+  <div class="hud" id="help"><b>WASD</b> move &nbsp;<b>Shift</b> sprint &nbsp;<b>Space</b> leap, tap again to hop, tap once more to FLY (hold to climb)<br><b>E</b> hold for horn magic &nbsp;<b>R</b> bake, talk, build &nbsp;<b>C</b> journal &nbsp;<b>Q</b> camera behind &nbsp;<b>V</b> steady camera &nbsp;<b>Arrows</b> turn camera &nbsp;<b>X</b> wireframe &nbsp;<b>M</b> sound &nbsp;<b>Circle</b> (lower left) Explore, Build, Bake</div>
   <button class="btn" id="btnSprint" aria-label="Sprint"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 7 7-7 7M13 5l7 7-7 7"/></svg></button>
   <button class="btn" id="btnMagic" aria-label="Horn magic, hold"><svg viewBox="0 0 24 24"><path d="M12 1.5 14.2 9.8 22.5 12 14.2 14.2 12 22.5 9.8 14.2 1.5 12 9.8 9.8Z" fill="#fff"/></svg></button>
   <button class="btn" id="btnJump" aria-label="Leap"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12 7-7 7 7M5 20l7-7 7 7"/></svg></button>
@@ -616,6 +616,19 @@ class Renderer{
     }
     if(blend){gl.depthMask(true);gl.disable(gl.BLEND)}
   }
+  /* a faint silhouette wherever the items are hidden behind something nearer (draw before the items themselves) */
+  xray(items,col,a){
+    const gl=this.gl,P=this.P,u=P.u;gl.useProgram(P.p);
+    gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);gl.depthFunc(gl.GREATER);gl.disable(gl.CULL_FACE);
+    gl.uniform1i(u.uUnlit,1);gl.uniform1i(u.uSkin,0);gl.uniform1f(u.uMode,0);gl.uniform1f(u.uFur,0);
+    gl.uniform4f(u.uBase,col[0],col[1],col[2],1);gl.uniform1f(u.uAlpha,a);
+    for(const it of items){
+      if(it.hidden||it.mode===1||!it.vao)continue;
+      gl.uniformMatrix4fv(u.uM,false,it.model);gl.uniformMatrix3fv(u.uNM,false,it.nm||M4.nrm(it.model));
+      gl.bindVertexArray(it.vao);gl.drawElements(gl.TRIANGLES,it.count,gl.UNSIGNED_SHORT,0);
+    }
+    gl.depthFunc(gl.LEQUAL);gl.depthMask(true);gl.disable(gl.BLEND);gl.uniform1i(u.uUnlit,0);
+  }
   drawWire(items){
     const gl=this.gl,P=this.P,u=P.u;gl.useProgram(P.p);
     gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);
@@ -766,7 +779,7 @@ function mbGPU(gl,m,o){
   const idx=new Uint16Array(m.i);const ib=gl.createBuffer();bufs.push(ib);gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,ib);gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,idx,gl.STATIC_DRAW);gl.bindVertexArray(null);
   const mn=[1e9,1e9,1e9],mx=[-1e9,-1e9,-1e9];for(let i=0;i<P.length;i+=3)for(let k=0;k<3;k++){if(P[i+k]<mn[k])mn[k]=P[i+k];if(P[i+k]>mx[k])mx[k]=P[i+k]}
   return{name:o.name||'land',vao,count:idx.length,mat:{base:[1,1,1,1],emis:o.emis||[0,0,0],metal:0,name:''},model:M4.id(),skin:false,hidden:false,
-    glow:o.glow||0,alpha:o.alpha==null?1:o.alpha,mode:o.mode||0,fur:0,tint:null,mn,mx,pos:o.keep?P:null,idx:o.keep?idx:null,drift:o.drift||0,land:true,bufs};
+    glow:o.glow||0,alpha:o.alpha==null?1:o.alpha,mode:o.mode||0,fur:0,tint:null,mn,mx,pos:o.keep?P:null,idx:o.keep?idx:null,land:true,bufs};
 }
 function batchItems(gl,B,o){return B.l.filter(m=>m.i.length).map(m=>mbGPU(gl,m,o))}
 
@@ -784,7 +797,9 @@ function blob(B,cx,cy,cz,r,seed,flat,top,bot,amp,seg,rings,pink){
   for(let ri=0;ri<rings;ri++)for(let s=0;s<seg;s++){const a=b0+ri*(seg+1)+s,b=a+seg+1;m.tr(a,a+1,b);m.tr(a+1,b+1,b)}
 }
 const CL_TOP=[1,.985,1],CL_BOT=[.82,.76,.95];
-function puff(B,x,y,z,r,seed,flat,pink,lod){blob(B,x,y,z,r,seed,flat,CL_TOP,CL_BOT,.2,lod?8:14,lod?5:9,pink)}
+/* every puff is remembered (while the world is built) so the cloud can be made solid */
+const CLOUD_SPH=[];let CLOUD_REC=true;
+function puff(B,x,y,z,r,seed,flat,pink,lod){if(CLOUD_REC)CLOUD_SPH.push([x,y,z,r]);blob(B,x,y,z,r,seed,flat,CL_TOP,CL_BOT,.2,lod?8:14,lod?5:9,pink)}
 function cumulus(B,x,y,z,s,seed,rnd,pink,lod){
   const n=3+((rnd()*3)|0);
   for(let i=0;i<n;i++){const t=(i/(n-1)-.5)*2;puff(B,x+t*s*1.5+(rnd()-.5)*.3*s,y+(1-Math.abs(t))*s*.25,z+(rnd()-.5)*s*.8,s*(.85+rnd()*.4)*(1-Math.abs(t)*.25),seed+i,.5,pink,lod)}
@@ -831,6 +846,10 @@ function crPath(ctrl,step){const out=[];
     for(let k=0;k<n;k++){const t=k/n,t2=t*t,t3=t2*t;const f=(a,b,c,d)=>.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t2+(-a+3*b-3*c+d)*t3);out.push([f(p0[0],p1[0],p2[0],p3[0]),f(p0[1],p1[1],p2[1],p3[1])])}}
   out.push(ctrl[ctrl.length-1].slice());return out}
 
+/* the cloud sea: a solid, gently rolling floor far below every island, so a fall always lands on cloud */
+const CFLOOR={cx:10,cz:62,rx:175,rz:150,y:-23};
+const cloudFloorY=(x,z)=>{const e=Math.hypot((x-CFLOOR.cx)/CFLOOR.rx,(z-CFLOOR.cz)/CFLOOR.rz);if(e>=1)return null;
+  return CFLOOR.y+(fbm(x*.045,z*.045)-.5)*5-sstep(.82,1,e)*7};
 /* terrain heightfield -> mesh + walkable triangles */
 function terrain(gl,o){
   const m=new MB(),st=o.step,x0=o.x0,z0=o.z0,nx=Math.ceil((o.x1-x0)/st),nz=Math.ceil((o.z1-z0)/st);
@@ -910,6 +929,10 @@ function buildLand(gl,ctx){
   const mtn=terrain(gl,{x0:MT.cx-MT.R-1,x1:MT.cx+MT.R+1,z0:MT.cz-MT.R-1,z1:MT.cz+MT.R+1,step:.33,h:mH,inside:(x,z)=>{const a=Math.atan2(z-MT.cz,x-MT.cx);return Math.hypot(x-MT.cx,z-MT.cz)<mR(a)},col:mCol});
   ground.add(mtn,'grove');out.push(mtn);
 
+  /* --- the solid cloud sea underneath everything --- */
+  {const fl=terrain(gl,{x0:CFLOOR.cx-CFLOOR.rx,x1:CFLOOR.cx+CFLOOR.rx,z0:CFLOOR.cz-CFLOOR.rz,z1:CFLOOR.cz+CFLOOR.rz,step:5,h:(x,z)=>cloudFloorY(x,z)??CFLOOR.y-8,
+    inside:(x,z)=>cloudFloorY(x,z)!=null,col:(x,z,y)=>cmix([.93,.9,1],[.99,.97,1],sstep(-27,-19,y)+(vn(x*.1,z*.1)-.5)*.3)});
+   fl.name='cloud floor';fl.pos=fl.idx=null;out.push(fl)}
   /* --- clouds --- */
   const cA=new Batch(),cB=new Batch(),cC=new Batch(),sea=new Batch(),rim=new Batch(),near=new Batch();
   const centers=[[0,0,12],[-16,2,10],[-16,10,10],[14,-5,10],[27,-5.5,19],[12,11,10]];
@@ -940,11 +963,11 @@ function buildLand(gl,ctx){
   for(const q of [[VL.cx,VL.cz,VL.rx,VL.rz,VL.y],[MT.cx,MT.cz,MT.R,MT.R,MT.y0]]){for(let i=0;i<11;i++){const a=i/11*LTAU+rnd()*.4,d=1.0+rnd()*.7,rr=R(4.5,7.5);
     puff(rim,q[0]+Math.cos(a)*q[2]*d,q[4]-rr*1.1-R(3,6),q[1]+Math.sin(a)*q[3]*d,rr,i*3.7,.45,rnd())}}
   cA.l.concat(cB.l,cC.l).forEach(()=>{});
-  batchItems(gl,cA,{name:'cloud bank',drift:1}).forEach(it=>out.push(it));
-  batchItems(gl,cB,{name:'cloud bank',drift:-1.7}).forEach(it=>out.push(it));
-  batchItems(gl,cC,{name:'cloud bank',drift:2.3}).forEach(it=>out.push(it));
-  batchItems(gl,sea,{name:'cloud sea',drift:.4}).forEach(it=>out.push(it));
-  batchItems(gl,near,{name:'cloud near',drift:.7}).forEach(it=>out.push(it));
+  batchItems(gl,cA,{name:'cloud bank'}).forEach(it=>out.push(it));
+  batchItems(gl,cB,{name:'cloud bank'}).forEach(it=>out.push(it));
+  batchItems(gl,cC,{name:'cloud bank'}).forEach(it=>out.push(it));
+  batchItems(gl,sea,{name:'cloud sea'}).forEach(it=>out.push(it));
+  batchItems(gl,near,{name:'cloud near'}).forEach(it=>out.push(it));
   batchItems(gl,rim,{name:'cloud skirt'}).forEach(it=>out.push(it));
 
   /* --- river, banks, waterfall --- */
@@ -1330,6 +1353,7 @@ function nearAction(){
   for(const f of SOC.friends){if(f.pip&&!S.met)continue;cand('talk',f,f.x,f.y,f.z,2.3,'Talk to '+f.def.name)}
   for(const p of SOC.pads)cand('pad',p,p.x,p.y,p.z,1.7,p.kind?'Change':'Build here');
   palDoorCand(cand);skyCands(cand);
+  if(P.grounded&&CLOUD_ZONES[P.zone]&&P.y<-8&&!best)cand('floathome',null,P.x,P.y,P.z,9,'Float back home');
   return best;
 }
 function updateAct(){
@@ -1340,7 +1364,7 @@ function updateAct(){
 }
 function interact(){
   const a=S.act;if(!a||S.modal)return;
-  if(a.type==='oven')openBake();else if(a.type==='talk')openTalk(a.ref);else if(a.type==='pad')openBuild(a.ref);else if(a.type.startsWith('pal'))palInteract(a);else if(a.type.startsWith('sky'))skyInteract(a);
+  if(a.type==='oven')openBake();else if(a.type==='talk')openTalk(a.ref);else if(a.type==='pad')openBuild(a.ref);else if(a.type.startsWith('pal'))palInteract(a);else if(a.type==='floathome')respawn('The breeze carried you home.');else if(a.type.startsWith('sky'))skyInteract(a);
 }
 
 /* ---------- panels ---------- */
@@ -1559,8 +1583,7 @@ const CSEL={
   look:{coat:'pearl',hair:'match',wings:'rainbow',eyes:'violet',mane:'long',tail:'long',fluff:'soft',style:'silky'}
 };
 const CL_KEY='chloeLook';
-let CL_STAGE=[-18.6,7.4];
-function clSetStage(x,z){CL_STAGE=[x,z]}
+const CL_STAGE=[-18.6,7.4];
 const CL_COATS=[
   {id:'pearl',name:'Pearl rose',A:[1,.80,.90],B:[.84,.80,1],mix:.45,rb:0,cream:1,under:[1,.9,.95]},
   {id:'cream',name:'Cotton cream',A:[1,.98,.93],B:[1,.94,.97],mix:.85,rb:0,cream:.7,under:[1,.97,.95]},
@@ -1760,7 +1783,7 @@ function clKey(e){
    buttons fan out on arcs around the wheel. Same idea as Link's wheel, with its own ids and styles. */
 const CPAD={pg:'Explore',open:false,
   pages:{
-    Explore:[['look','Look','Change Chloe\'s colors and hair'],['cam','Camera','Change the camera view'],['jour','Journal','Crystals, friends and recipes']],
+    Explore:[['look','Look','Change Chloe\'s colors and hair'],['cam','Camera','Change the camera view'],['behind','Behind me','Swing the camera behind Chloe'],['steady','Steady','Steady camera: left and right steer Chloe'],['jour','Journal','Crystals, friends and recipes']],
     Build:[['build','Build','Build or change a palace piece'],['pal','Palace','Enter your palace, or decorate a room'],['track','Track','Ride a rainbow bridge or design your track'],['kingdom','Kingdom','How your kingdom is growing']],
     Bake:[['bake','Bake','Use the oven'],['treat','Give treat','Give a treat to a friend'],['recipes','Recipes','Recipes you have found']]}};
 const CAMS=[{n:'Behind',d:7.2,p:.36},{n:'Close',d:4.4,p:.2},{n:'High',d:10,p:.85},{n:'Far',d:15,p:.55}];
@@ -1772,8 +1795,8 @@ function cpBuild(){
   cpPage(CPAD.pg,true);
 }
 function cpPlace(list,rad,start,end,size){
-  const n=list.length;list.forEach((el,k)=>{const a=(n<=1?45:start+(end-start)*k/(n-1))*Math.PI/180;
-    el.style.left=(44+rad*Math.cos(a))+'px';el.style.bottom=(44+rad*Math.sin(a))+'px';el.style.setProperty('--bs',size+'px')})}
+  const n=list.length;list.forEach((el,k)=>{const a=(n<=1?45:start+(end-start)*k/(n-1))*Math.PI/180,r=rad+(n>4&&k%2?size*.9:0);   /* five or more buttons zig-zag between two rings so they don't overlap */
+    el.style.left=(44+r*Math.cos(a))+'px';el.style.bottom=(44+r*Math.sin(a))+'px';el.style.setProperty('--bs',size+'px')})}
 function cpPage(n,quiet){
   if(!CPAD.pages[n])n='Explore';CPAD.pg=n;
   document.querySelectorAll('#cwP .cwp').forEach(el=>{el.hidden=el.dataset.pg!==n;if(!el.hidden){const nar=innerWidth<640||innerHeight<520;cpPlace([...el.children],nar?98:116,6,84,nar?54:62)}});
@@ -1790,6 +1813,8 @@ function cpAct(a){
   switch(a){
     case 'look':clOpen('play');break;
     case 'cam':cpCam=(cpCam+1)%CAMS.length;{const c=CAMS[cpCam];T.cam.dist=c.d;CAM.pitch=c.p;toast('Camera: '+c.n,1.6)}break;
+    case 'behind':camBehind();break;
+    case 'steady':camToggleFollow();break;
     case 'jour':cpJournal('crystals');break;
     case 'kingdom':cpJournal('kingdom');break;
     case 'recipes':cpJournal('recipes');break;
@@ -2342,7 +2367,7 @@ function skyBuild(gl){
   SKY_AV=[];for(const i of SKY_I){SKY_AV.push([i.x,i.z,i.R+3]);const e=skyEnds(i);for(let k=0;k<=6;k++)SKY_AV.push([e.S[0]+(e.E[0]-e.S[0])*k/6,e.S[1]+(e.E[1]-e.S[1])*k/6,4])}
   const rnd=mulberry(5551212),R=(a,b)=>a+rnd()*(b-a);
   const gy=(x,z)=>{const g=ground.query(x,z,80);return g?g.y:null};
-  const add=it=>{it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);if(it.drift)driftItems.push(it);return it};
+  const add=it=>{it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);return it};
   const proto=crystals[0].it,GEM={rose:[1,.62,.78],citrine:[1,.85,.3],aqua:[.38,.84,1],peridot:[.55,.95,.42],amethyst:[.72,.45,1],opal:[1,.9,1]};
   for(const isl of SKY_I){
     const an=skyAnchors(isl),sd=isl.seed*7.3,cx=isl.x,cz=isl.z,Rr=isl.R,y0=isl.y;
@@ -2425,7 +2450,7 @@ function skyBuild(gl){
    const av=(x,z,pad)=>SKY_AV.some(c=>Math.hypot(x-c[0],z-c[1])<c[2]+pad);
    for(let i=0,n=0;i<400&&n<150;i++){const x=R(-70,100),z=R(30,160),yy=R(-34,-20),r=Math.min(R(7,15),-11-yy);if(av(x,z,0))continue;puff(sea,x,yy,z,r,i*3,.25,rnd()*.9,true);n++}
    for(let i=0,n=0;i<200&&n<26;i++){const x=R(-70,100),z=R(24,150),y=R(-18,-9);if(av(x,z,6))continue;cumulus(bank,x,y,z,R(2.6,5),i*7,rnd,rnd()*.7,true);n++}
-   batchItems(gl,sea,{name:'cloud sea',drift:.4}).forEach(add);batchItems(gl,bank,{name:'cloud bank',drift:1.3}).forEach(add)}
+   batchItems(gl,sea,{name:'cloud sea'}).forEach(add);batchItems(gl,bank,{name:'cloud bank'}).forEach(add)}
   skyAdoptOriginals();
   SKY.ready=true;
 }
@@ -2758,7 +2783,10 @@ function partList(){
 
 /* ---------- ground & colliders ---------- */
 class Ground{
-  constructor(cs){this.cs=cs||.5;this.cells=new Map()}
+  constructor(cs){this.cs=cs||.5;this.cells=new Map();this.sph=new Map();this.floorFn=null}
+  /* a solid cloud puff: a dome you can stand on */
+  addSphere(x,y,z,r,zone){const s={x,y,z,r,zone},c=2;
+    for(let X=Math.floor((x-r)/c);X<=Math.floor((x+r)/c);X++)for(let Z=Math.floor((z-r)/c);Z<=Math.floor((z+r)/c);Z++){const k=X*65536+Z;let l=this.sph.get(k);if(!l){l=[];this.sph.set(k,l)}l.push(s)}}
   add(it,zone,grp){
     const m=it.model,p=it.pos,ix=it.idx,cs=this.cs,w=new Float32Array(p.length);
     for(let i=0;i<p.length;i+=3){const q=M4.pt(m,[p[i],p[i+1],p[i+2]]);w[i]=q[0];w[i+1]=q[1];w[i+2]=q[2]}
@@ -2774,10 +2802,10 @@ class Ground{
     }
   }
   /* highest surface at (x,z) that is <= maxY */
-  query(x,z,maxY){
-    const l=this.cells.get(Math.floor(x/this.cs)*65536+Math.floor(z/this.cs));if(!l)return null;
+  query(x,z,maxY,noPuffs){
     let best=null;
-    for(const t of l){
+    const l=this.cells.get(Math.floor(x/this.cs)*65536+Math.floor(z/this.cs));
+    if(l)for(const t of l){
       if(t.grp&&!t.grp.on)continue;
       const d=(t.bz-t.cz)*(t.ax-t.cx)+(t.cx-t.bx)*(t.az-t.cz);if(!d)continue;
       const u=((t.bz-t.cz)*(x-t.cx)+(t.cx-t.bx)*(z-t.cz))/d,v=((t.cz-t.az)*(x-t.cx)+(t.ax-t.cx)*(z-t.cz))/d,w=1-u-v;
@@ -2785,6 +2813,10 @@ class Ground{
       const y=u*t.ay+v*t.by+w*t.cy;
       if(y<=maxY&&(!best||y>best.y))best={y,zone:t.zone};
     }
+    const sl=noPuffs?null:this.sph.get(Math.floor(x/2)*65536+Math.floor(z/2));
+    if(sl)for(const s of sl){const d2=(x-s.x)**2+(z-s.z)**2,r2=s.r*s.r*.92;if(d2>=r2)continue;
+      const y=s.y+.94*Math.sqrt(s.r*s.r-d2);if(y<=maxY&&(!best||y>best.y))best={y,zone:s.zone}}
+    if(this.floorFn){const y=this.floorFn(x,z);if(y!=null&&y<=maxY&&(!best||y>best.y))best={y,zone:'cloudsea'}}
     return best;
   }
 }
@@ -2823,7 +2855,8 @@ const CAM={yaw:0,pitch:T.cam.pitch,dist:T.cam.dist,tx:0,ty:0,tz:0,lastDrag:-9,au
 const IN={kx:0,kz:0,sx:0,sz:0,jump:false,jumpPressed:false,magic:false,sprint:false,orbX:0,orbY:0};
 
 let R,world,cat,an,ground,blockers=[],crystals=[],bridges={},friend,hornTip=[0,5.6,.2],mistT=0,fade=0,flash=0;
-let allowedZones={spire:true};let LAND=null;const driftItems=[];
+const CLOUD_ZONES={cloud:true,cloudsea:true};
+let allowedZones=Object.assign({spire:true},CLOUD_ZONES);let LAND=null;
 let stars=[];
 
 
@@ -2874,7 +2907,7 @@ function setupWorld(gl){
     if(/(round stone tower|facade wall|side wall|arch pillar|cottage \| walls|\| trunk|rock bluff)$/.test(b)){
       blockers.push({x0:it.mn[0]-T.radius*.55,x1:it.mx[0]+T.radius*.55,z0:it.mn[2]-T.radius*.55,z1:it.mx[2]+T.radius*.55,y0:it.mn[1],y1:it.mx[1],round:/tower|trunk/.test(b),cx:(it.mn[0]+it.mx[0])/2,cz:(it.mn[2]+it.mx[2])/2,r:(it.mx[0]-it.mn[0])/2+T.radius*.55});
     }
-    if(/(edge cloud|underside|canopy)$/.test(b))fadeItems.push(it);
+    if(/(edge cloud|underside|canopy|round stone tower|facade wall|side wall|cottage \| walls|rock bluff)$/.test(b))fadeItems.push(it);
     if(b==='Crystal pickup'){
       const c=[(it.mn[0]+it.mx[0])/2,(it.mn[1]+it.mx[1])/2,(it.mn[2]+it.mx[2])/2];
       crystals.push({it,c,got:false,id:crystals.length,ph:Math.random()*6.28,zone:null,h:it.mx[1]-it.mn[1]});
@@ -2913,7 +2946,7 @@ function setupWorld(gl){
   crystals.forEach((c,i)=>{c.kind=EXK[i]||'rose'});
   /* the land: clouds, meadows, mountains, rainbow river */
   LAND=buildLand(gl,{ground,blockers,world,existing:crystals.map(c=>({kind:c.kind,x:c.c[0],y:c.gy,z:c.c[2]}))});
-  for(const it of LAND.items){it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);if(it.drift)driftItems.push(it)}
+  for(const it of LAND.items){it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it)}
   const proto=crystals[0].it;
   for(const s of LAND.sites){
     const it=Object.assign({},proto,{hidden:false,glow:0,alpha:1});
@@ -2951,7 +2984,15 @@ function setupWorld(gl){
   for(let i=0;i<6;i++){const a=i/6*TAU+.4;addStar(-16+Math.cos(a)*3.3,.65+Math.sin(a)*2.6,.5,i+2,'falls')}
   stars.forEach(s=>{if(s.group==='bridge')s.it.hidden=true});
   socialSetup(gl,LAND);skyBuild(gl);palInitDoor();palLoad();if(palAnyBuilt())palBuild();loadGame();
+  makeCloudsSolid();
   placeStart();
+}
+/* every cloud you can see holds Chloe up: puffs are domes, the old edge clouds use their own triangles, and the cloud sea is a floor */
+function makeCloudsSolid(){
+  CLOUD_REC=false;
+  for(const s of CLOUD_SPH)ground.addSphere(s[0],s[1],s[2],s[3],'cloud');
+  for(const it of world.items)if(/edge cloud/.test(it.name)&&!it.hidden&&it.pos)ground.add(it,'cloud');
+  ground.floorFn=cloudFloorY;
 }
 function placeStart(){
   const g=ground.query(0,3.1,5);
@@ -3041,8 +3082,6 @@ function update(dt){
     const t=ob.target;
     if(Math.random()<dt*28)spawn(t[0]+rnd(-.12,.12),t[1]-.4+rnd(0,.1),t[2]+rnd(-.12,.12),{vy:rnd(1.2,2.0),life:1.7,max:1.7,r:1,g:.88,b:.45,s:.16,drag:.2});
   }
-  /* drifting clouds */
-  for(const it of driftItems){const k=it.drift;it.model=M4.trans(Math.sin(S.t*.045*k)*5,0,Math.cos(S.t*.037*k)*3.5);it.nm=M4.nrm(it.model);it.nmDirty=false}
   socialUpdate(dt,playing);palFrame(dt);skyFrame(dt);if(playing)palTick(dt);
   /* ghost bridge shimmer */
   for(const k in bridges){const br=bridges[k];
@@ -3057,7 +3096,10 @@ function update(dt){
   /* -------- input -> wish direction -------- */
   let ix=IN.kx+IN.sx,iz=IN.kz+IN.sz;
   const il=Math.hypot(ix,iz);if(il>1){ix/=il;iz/=il}
-  const mag=Math.min(1,il);
+  let mag=Math.min(1,il);
+  /* steady camera: left and right steer Chloe around, the camera stays behind her */
+  if(CAM.follow&&!S.pal.in){if(Math.abs(ix)>.12)CAM.yaw-=ix*dt*1.4;ix*=.3;mag=Math.min(1,Math.hypot(ix,iz))}
+  if(CAM.snap>0){CAM.snap-=dt;CAM.yaw+=angDiff(CAM.yaw,P.h+Math.PI)*Math.min(1,dt*10)}
   const {f,r}=camBasis();
   let wx=f[0]*iz+r[0]*ix,wz=f[1]*iz+r[1]*ix;
   const chanBlock=P.chan&&P.grounded;
@@ -3074,8 +3116,12 @@ function update(dt){
   if(hs>.3&&mag>.04){P.h+=angDiff(P.h,Math.atan2(P.vx,P.vz))*Math.min(1,dt*(P.grounded?14:7))}
   /* -------- jump / hop / glide -------- */
   P.coyote=P.grounded?.12:Math.max(0,P.coyote-dt);
+  /* a jump pressed just before landing is kept for a moment and used the instant Chloe touches down */
+  P.jbuf=Math.max(0,(P.jbuf||0)-dt);
+  if(IN.jumpPressed&&!P.grounded&&!P.flying&&P.vy<0){const gq=ground.query(P.x,P.z,P.y+.1);if(gq&&P.y-gq.y<.8){P.jbuf=.16;IN.jumpPressed=false}}
+  else if(P.jbuf>0&&P.grounded)IN.jumpPressed=true;
   if(IN.jumpPressed){
-    if(P.coyote>0&&P.vy<=0.1||P.grounded){P.vy=T.jump;P.grounded=false;P.coyote=0;P.hopped=false;P.takeT=.18;Snd.jump();burst(P.x,P.y+.05,P.z,6,[1,1,1],1.1,.16)}
+    if(P.coyote>0&&P.vy<=0.1||P.grounded){P.jbuf=0;P.vy=T.jump;P.grounded=false;P.coyote=0;P.hopped=false;P.takeT=.18;Snd.jump();burst(P.x,P.y+.05,P.z,6,[1,1,1],1.1,.16)}
     else if(!P.hopped&&P.wing>.2){P.vy=(T.hop+1.1)*(S.skills.hop?1.25:1);P.hopped=true;P.wing-=.15;P.flapT=.35;Snd.hop();burst(P.x,P.y+.3,P.z,8,[1,.9,1],1.4,.18)}
     else if(P.hopped&&P.wing>.2&&!S.pal.in){/* third press in the air: take off into real flight, and each tap while flying is a big flap */
       if(!P.flying){P.flying=true;toastOnce('flying','You are flying! Hold Space to climb, let go to drift down.',4)}
@@ -3097,6 +3143,10 @@ function update(dt){
       if(((P.fx=(P.fx||0)+dt)>.07)){P.fx=0;burst(P.x-Math.sin(P.h)*.4,P.y+.5,P.z-Math.cos(P.h)*.4,1,[Math.random(),Math.random(),1],.5,.2)}
     }else if(IN.jump&&P.vy<-1.2&&P.wing>0){P.flying=false;P.vy=Math.max(P.vy,T.glideFall);P.wing-=dt;P.gliding=true}
     if(P.flying&&P.wing<=0)P.flying=false
+    /* the sky has a soft edge: past the kingdom a breeze carries Chloe back toward the clouds */
+    {const dx=10-P.x,dz=62-P.z,e=Math.hypot(dx/190,dz/165);
+     if(e>1){const sp=Math.min(9,(e-1)*25)*dt/(Math.hypot(dx,dz)||1);P.x+=dx*sp;P.z+=dz*sp;
+       toastOnce('edge','A warm breeze is carrying you back to the clouds.',5)}}
     if(P.vy<T.fallMax)P.vy=T.fallMax;
   }else{P.air=0;P.flying=false;P.wing=Math.min(wingMax(),P.wing+dt*3)}
   /* -------- move with sub-steps -------- */
@@ -3125,7 +3175,7 @@ function update(dt){
     const ok=allowedZones[P.zone]||P.zone.startsWith('bridge:')&&allowedZones[P.zone.slice(7)];
     if(!ok){
       respawn(P.zone==='grove'||P.zone==='village'?'A friendly mist puffed you back. That bridge is waiting for another adventure!':'A friendly mist puffed you back. The rainbow bridge needs your magic first!');
-    }else{
+    }else if(!CLOUD_ZONES[P.zone]){
       P.safeT-=dt;
       if(P.safeT<=0){
         let edgeOK=true;for(const[a,b]of[[.7,0],[-.7,0],[0,.7],[0,-.7]]){const g=ground.query(P.x+a,P.z+b,P.y+.6);if(!g||g.y<P.y-.5){edgeOK=false;break}}
@@ -3133,7 +3183,18 @@ function update(dt){
       }
     }
   }
-  if(P.y<-14)respawn('Whoops! Cloud-hop back up. You are safe.');
+  /* -------- the open sky: no cloud below, so Chloe must fly -------- */
+  if(!P.grounded){
+    P.voidT=(P.voidT||0)-dt;
+    if(P.voidT<=0){P.voidT=.2;P.inVoid=!ground.query(P.x,P.z,P.y+.3)}
+  }else{P.inVoid=false;P.voidT=0}
+  if(P.inVoid){
+    P.voidAir=(P.voidAir||0)+dt;
+    P.wing=Math.min(T.wingMax,P.wing+dt*1.0);          /* wings always have some strength out here */
+    if(P.voidAir>.45&&!P.flying&&P.wing>.4){P.flying=true;P.hopped=true;burst(P.x,P.y+.4,P.z,14,[[1,.9,1],[.8,.9,1]],2,.2,1);Snd.hop()}
+    if(P.voidAir>.45)toastOnce('void','Nothing below! Hold Space to fly back up to the clouds.',5);
+  }else P.voidAir=0;
+  if(P.y<-70)respawn('A friendly mist carried you home. Next time, hold Space to fly up!');
   /* -------- magic -------- */
   magicUpdate(dt);
   /* -------- crystals -------- */
@@ -3320,8 +3381,16 @@ function render(){
     const goal=hit?.16:1;it.fa=it.fa==null?1:it.fa;it.fa=damp(it.fa,goal,hit?14:5,fdt);
     it.alpha=it.fa>.97?1:it.fa;
   }
+  /* walls: pull the camera in front of anything solid that sits between it and Chloe, instead of flying through it */
+  if(!S.pal.in&&!CAM.noCol){
+    const full=Math.hypot(eye[0]-tg[0],eye[1]-tg[1],eye[2]-tg[2])||1,t=camClear(tg,eye);
+    const goal=t>=1?1:Math.min(1,Math.max(Math.min(full,3.2),t*full-.15)/full);   /* never closer than 3.2: walls in the way fade out instead */
+    CAM.arm=CAM.arm==null?1:CAM.arm;CAM.arm=goal<CAM.arm?goal:damp(CAM.arm,goal,2.2,fdt);
+    if(CAM.arm<.999){const k=CAM.arm;eye[0]=tg[0]+(eye[0]-tg[0])*k;eye[1]=tg[1]+(eye[1]-tg[1])*k;eye[2]=tg[2]+(eye[2]-tg[2])*k}
+  }
+  CAM.eye=eye;
   /* keep camera above ground */
-  const g=ground.query(eye[0],eye[2],eye[1]+2);if(g&&eye[1]<g.y+.5)eye[1]=g.y+.5;
+  const g=ground.query(eye[0],eye[2],eye[1]+2,true);if(g&&eye[1]<g.y+.5)eye[1]=g.y+.5;
   R.begin({eye,target:[CAM.tx,CAM.ty+.1,CAM.tz],fov:.92},S.t);
   const tr=[];const op=world.items;
   if(S.pal.in){R.draw(PAL.all,false)}else{
@@ -3332,10 +3401,11 @@ function render(){
   R.draw(stars.map(s=>s.it),false);}
   /* shadow */
   const sg=ground.query(P.x,P.z,P.y+.3);
-  if(sg){const hgt=P.y-sg.y;R.shadow(P.x,sg.y,P.z,.34*(1+hgt*.3),clamp(.5-hgt*.2,.12,.5))}
+  if(sg){const hgt=P.y-sg.y;R.shadow(P.x,sg.y,P.z,.34*(1+hgt*.22),clamp(.55-hgt*.07,.2,.55));if(hgt>.5&&!P.flying)R.shadow(P.x,sg.y,P.z,.2,.5)}   /* a soft pool, and a darker core that shows where a jump will land */
   if(catW)for(const it of cat.items){it.model=M4.mul(catModel,catW[it.node]);it.nm=M4.nrm(it.model)}
   for(const it of cat.items)it.alpha=1;
   {const k=-.05,br=Math.sin(S.t*.8)*.05;R.wind=[P.vx*k+.03*Math.sin(S.t*.5)+br*.2,(P.vy||0)*-.025,P.vz*k+br];}
+  if(S.phase==='play'&&!S.pal.in&&!P.ride&&!wireOn)R.xray(cat.items,[1,.62,.88],.3);
   R.draw(cat.items,false);
   if(wireOn){R.draw(cat.items,true);R.drawWire(cat.items)}
   if(S.pal.in)R.draw(PAL.all,true);else R.draw(world.items,true);
@@ -3343,6 +3413,27 @@ function render(){
 }
 let wireOn=false;let fdt=.016;
 const fadeItems=[];
+/* camera arm: how far along target->eye (0..1) the first solid wall is, or 1 if the view is clear */
+/* camera helpers: swing round behind Chloe, and the steady (follow) camera */
+function camBehind(){if(S.phase!=='play'||S.pal.in||P.ride)return;CAM.snap=.6;toast('Camera: behind Chloe',1.4)}
+function camToggleFollow(){
+  CAM.follow=!CAM.follow;try{localStorage.setItem('chloeCamFollow',CAM.follow?'1':'0')}catch(e){}
+  if(CAM.follow)CAM.snap=.6;
+  toast(CAM.follow?'Steady camera: left and right steer Chloe':'Free camera: you turn the camera',2.6);
+}
+function camClear(tg,eye){
+  let best=1;
+  for(const b of blockers){
+    if(b.pal||b.x1-b.x0<.9&&b.z1-b.z0<.9||b.round&&b.r<.9)continue;           /* skip trunks and thin posts */
+    const mn=[b.round?b.cx-b.r:b.x0,b.y0,b.round?b.cz-b.r:b.z0],mx=[b.round?b.cx+b.r:b.x1,b.y1,b.round?b.cz+b.r:b.z1];
+    let t0=0,t1=1,ok=true;
+    for(let k=0;k<3&&ok;k++){const d=eye[k]-tg[k],lo=mn[k]-.1,hi=mx[k]+.1;
+      if(Math.abs(d)<1e-6){if(tg[k]<lo||tg[k]>hi)ok=false}
+      else{let u=(lo-tg[k])/d,v=(hi-tg[k])/d;if(u>v){const s=u;u=v;v=s}if(u>t0)t0=u;if(v<t1)t1=v;if(t0>t1)ok=false}}
+    if(ok&&t0>0&&t0<best)best=t0;
+  }
+  return best;
+}
 function segBox(a,b,mn,mx,pad){let t0=0,t1=1;for(let k=0;k<3;k++){const d=b[k]-a[k];
   if(Math.abs(d)<1e-6){if(a[k]<mn[k]-pad||a[k]>mx[k]+pad)return false}
   else{let u=(mn[k]-pad-a[k])/d,v=(mx[k]+pad-a[k])/d;if(u>v){const s=u;u=v;v=s}if(u>t0)t0=u;if(v<t1)t1=v;if(t0>t1)return false}}return true}
@@ -3421,6 +3512,8 @@ function bindInput(){
     if(S.phase==='select'){if(clKey(e))e.preventDefault();return}
     if(S.phase==='title'&&(e.key==='Enter'||e.key===' ')){clOpen('title');return}
     if(S.phase==='play'&&(e.key==='c'||e.key==='C')){toggleAtlas();return}
+    if(S.phase==='play'&&!S.modal&&!e.repeat&&(e.key==='q'||e.key==='Q')){camBehind();return}
+    if(S.phase==='play'&&!S.modal&&!e.repeat&&(e.key==='v'||e.key==='V')){camToggleFollow();return}
     if(S.phase==='play'&&(e.key==='b'||e.key==='B')&&!e.repeat&&S.pal.in&&!S.modal){palDesigner();return}
     if(e.key==='Escape'&&S.modal){if(S.modal==='panel')closePanel();else toggleAtlas(false);return}
     if(S.phase==='play'&&(e.key==='r'||e.key==='R')&&!e.repeat){interact();return}
@@ -3499,11 +3592,12 @@ function toggleMute(){Snd.muted=!Snd.muted;$('mute').classList.toggle('off',Snd.
 (async function boot(){
   try{
     bindInput();
+    try{CAM.follow=localStorage.getItem('chloeCamFollow')==='1'}catch(e){}
     if(hasSave())$('newBtn').style.display='';
     await load((m,p)=>{$('loadmsg').textContent=m;$('loadbar').style.width=(p*100)+'%'});
     S.phase='title';
     $('loading').classList.remove('on');$('title').classList.add('on');
-    window.__g={saveGame,loadGame,bridgeShow,eraseSave,SOC,PIECES,SKY,SKY_I,SKY_PIECES,skyRideStart,skyRidePrep,skyRebuildRail,skyKitPanel,skyBridge,skyObjective,PAL,PF,PAL_ROOMS,palBuild,palRelayout,palEnter,palExit,palShow,palDesigner,palPlotPanel,palNearIn,palState,PAL_PAINT,PAL_FLOORS,clSetStage,CSEL,clOpen,clClose,clStep,clOk,clMenu,clPlay,clApply,cpPage,cpMenu,cpAct,CL_ROWS,get SOC(){return SOC},interact,doBake,giveTreat,checkHosting,setPiece,openJournal,objective2,FRIENDS,PIECES,RECIPES,LAND,KINDS,toggleAtlas,activeBridge,buildStripe,AN,an,stars,S,P,CAM,IN,T,crystals,bridges,friend,ground,allowedZones,stepAll,update,render,toast,startGame,objective,KEYS,respawn,get R(){return R},get cat(){return cat},parts,blockers,keyUpdate,world};
+    window.__g={camBehind,camToggleFollow,camClear,saveGame,loadGame,bridgeShow,eraseSave,SOC,PIECES,SKY,SKY_I,SKY_PIECES,skyRideStart,skyRidePrep,skyRebuildRail,skyKitPanel,skyBridge,skyObjective,PAL,PF,PAL_ROOMS,palBuild,palRelayout,palEnter,palExit,palShow,palDesigner,palPlotPanel,palNearIn,palState,PAL_PAINT,PAL_FLOORS,CSEL,clOpen,clClose,clStep,clOk,clMenu,clPlay,clApply,cpPage,cpMenu,cpAct,CL_ROWS,get SOC(){return SOC},interact,doBake,giveTreat,checkHosting,setPiece,openJournal,objective2,FRIENDS,PIECES,RECIPES,LAND,KINDS,toggleAtlas,activeBridge,buildStripe,AN,an,stars,S,P,CAM,IN,T,crystals,bridges,friend,ground,allowedZones,stepAll,update,render,toast,startGame,objective,KEYS,respawn,get R(){return R},get cat(){return cat},parts,blockers,keyUpdate,world};
     if(!/test/.test(location.hash))requestAnimationFrame(t=>{last=t;frame(t)});
   }catch(e){
     $('loadmsg').textContent='Sorry, the kingdom could not load: '+e.message;console.error(e);
