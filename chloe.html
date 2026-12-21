@@ -318,6 +318,7 @@ in vec3 vN,vW; in vec4 vC; in vec2 vT,vUV; out vec4 o;
 uniform float uMode;
 uniform vec3 uFurA,uFurB; uniform vec4 uFurK;
 uniform vec4 uBase; uniform vec3 uEmis,uCam,uSun,uFog; uniform float uFogD,uRim,uAlpha,uGlow,uTime; uniform bool uUnlit;
+uniform float uGrey; uniform vec3 uSrc;
 void main(){
   if(uUnlit){ o=vec4(uBase.rgb,uBase.a*uAlpha); return; }
   vec3 N=normalize(vN); if(!gl_FrontFacing) N=-N;
@@ -398,6 +399,8 @@ void main(){
   }
   }
   col+=uEmis*(1.+uGlow);
+  if(uGrey>0.){float gk=uGrey;if(uSrc.z>0.)gk*=1.-smoothstep(uSrc.z*.5,uSrc.z,length(vW.xz-uSrc.xy));
+    col=mix(col,vec3(dot(col,vec3(.3,.59,.11))*.9+.04),gk*.93);}
   float dist=length(uCam-vW); float f=1.-exp(-dist*uFogD); f=clamp(f,0.,.75);
   col=mix(col,uFog,f);
   col=pow(clamp(col,0.,1.5),vec3(1./1.25));
@@ -407,6 +410,7 @@ const SKYFS=`#version 300 es
 precision highp float;
 in vec2 vU; out vec4 o;
 uniform vec3 uF,uR,uU; uniform float uT,uAsp,uTan; uniform vec3 uSun;
+uniform float uGreyS,uHaze; uniform vec2 uHDir;
 float h(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
 float n(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y);}
 float fbm(vec2 p){float a=.5,s=0.;for(int i=0;i<4;i++){s+=a*n(p);p*=2.07;a*=.5;}return s;}
@@ -426,6 +430,13 @@ void main(){
   // distant cloud puffs above horizon
   float cb=fbm(d.xz/(abs(y)+.25)*1.2+vec2(uT*.006,3.));
   c=mix(c,vec3(1.,.95,.98),smoothstep(.55,.85,cb)*smoothstep(.0,.2,y)*smoothstep(.55,.25,y)*.55);
+  if(uHaze>0.){
+    float ang=dot(normalize(d.xz+vec2(1e-4)),uHDir);
+    float sw=fbm(d.xz/(abs(y)+.3)*1.4+vec2(uT*.015,uT*.01));
+    float band=smoothstep(.1,.8,ang)*smoothstep(.2+.7*uHaze,-.05,y)*smoothstep(-.4,0.,y);
+    c=mix(c,vec3(.27,.28,.34)*(.8+.4*sw),clamp(band*uHaze*(.75+.35*sw),0.,.95));
+  }
+  if(uGreyS>0.){c=mix(c,vec3(dot(c,vec3(.3,.59,.11))*.88),uGreyS*.9);}
   o=vec4(c,1.);
 }`;
 const SKYVS=`#version 300 es
@@ -556,6 +567,7 @@ class Renderer{
     this.pdata=new Float32Array(2000*8);
     this.sun=V3.norm([-.45,.75,.5]);
     this.fog=[.86,.80,.97];
+    this.grey=0;this.src=[0,0,0];this.haze=0;this.hdir=[0,-1];this.fogBase=[.86,.80,.97];
     this.disc=this.makeDisc();
     this.dpr=1;
   }
@@ -586,12 +598,12 @@ class Renderer{
     /* sky */
     const f=V3.norm(V3.sub(cam.target,cam.eye)),r=V3.norm(V3.cross(f,[0,1,0])),u=V3.cross(r,f);
     const S=this.S;gl.useProgram(S.p);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
-    gl.uniform3fv(S.u.uF,f);gl.uniform3fv(S.u.uR,r);gl.uniform3fv(S.u.uU,u);gl.uniform1f(S.u.uT,t);gl.uniform1f(S.u.uAsp,asp);gl.uniform1f(S.u.uTan,Math.tan(fov/2));gl.uniform3fv(S.u.uSun,this.sun);
+    gl.uniform3fv(S.u.uF,f);gl.uniform3fv(S.u.uR,r);gl.uniform3fv(S.u.uU,u);gl.uniform1f(S.u.uT,t);gl.uniform1f(S.u.uAsp,asp);gl.uniform1f(S.u.uTan,Math.tan(fov/2));gl.uniform3fv(S.u.uSun,this.sun);gl.uniform1f(S.u.uGreyS,this.grey);gl.uniform1f(S.u.uHaze,this.haze);gl.uniform2fv(S.u.uHDir,this.hdir);
     gl.bindVertexArray(this.skyVAO);gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);
     const P=this.P;gl.useProgram(P.p);
     gl.uniformMatrix4fv(P.u.uVP,false,this.vp);gl.uniform3fv(P.u.uCam,cam.eye);gl.uniform3fv(P.u.uSun,this.sun);gl.uniform3fv(P.u.uFog,this.fog);
-    gl.uniform1f(P.u.uFogD,.0105);gl.uniform1f(P.u.uTime,t);
+    gl.uniform1f(P.u.uFogD,.0105);gl.uniform1f(P.u.uTime,t);gl.uniform3fv(P.u.uSrc,this.src);
   }
   setSkin(arr){const gl=this.gl;gl.useProgram(this.P.p);gl.uniformMatrix4fv(this.P.u.uJ,false,arr)}
   draw(items,blend){
@@ -608,6 +620,7 @@ class Renderer{
       gl.uniform4f(u.uBase,srgbToLinear(b[0]),srgbToLinear(b[1]),srgbToLinear(b[2]),b[3]==null?1:b[3]);
       const e=it.emisOverride||it.mat.emis;
       gl.uniform3f(u.uEmis,srgbToLinear(e[0]*1.0),srgbToLinear(e[1]*1.0),srgbToLinear(e[2]*1.0));
+      gl.uniform1f(u.uGrey,it.noGrey?0:this.grey);
       gl.uniform1f(u.uGlow,it.glow||0);gl.uniform1f(u.uAlpha,it.alpha==null?1:it.alpha);
       gl.uniform1f(u.uRim,it.skin?1:(it.mat.metal>.2?.8:.25));
       gl.uniform1i(u.uSkin,it.skin?1:0);
@@ -1213,7 +1226,7 @@ const FR_BY_ID={};FRIENDS.forEach(f=>FR_BY_ID[f.id]=f);
 
 /* ---------- state lives in game.js (S) ---------- */
 let SOC=null;const PANEL={};
-const wingMax=()=>T.wingMax*(S.skills.wings?1.6:1);
+const wingMax=()=>T.wingMax*(S.skills.wings?1.6:1)*l3WingK();
 const gatherR=()=>S.skills.green?1.5:.95;
 const heartsOf=id=>S.hearts[id]||0;
 
@@ -1350,7 +1363,8 @@ function nearAction(){
   let best=null,bd=1e9;
   const cand=(type,ref,x,y,z,r,label)=>{const d=Math.hypot(P.x-x,P.z-z);if(d<r&&Math.abs(P.y-y)<2.3&&d<bd){bd=d;best={type,ref,label}}};
   const o=SOC.oven;cand('oven',o,o.x,o.y,o.z,2.3,'Bake');
-  for(const f of SOC.friends){if(f.pip&&!S.met)continue;cand('talk',f,f.x,f.y,f.z,2.3,'Talk to '+f.def.name)}
+  l3Cands(cand);
+  for(const f of SOC.friends){if(f.pip&&!S.met)continue;if(L3.in&&L3.wispHold&&f.def.id==='wisp')continue;if(L4.in==='castle'&&!S.l3.gate2)continue;cand('talk',f,f.x,f.y,f.z,2.3,'Talk to '+f.def.name)}
   for(const p of SOC.pads)cand('pad',p,p.x,p.y,p.z,1.7,p.kind?'Change':'Build here');
   palDoorCand(cand);skyCands(cand);
   if(P.grounded&&CLOUD_ZONES[P.zone]&&P.y<-8&&!best)cand('floathome',null,P.x,P.y,P.z,9,'Float back home');
@@ -1364,6 +1378,7 @@ function updateAct(){
 }
 function interact(){
   const a=S.act;if(!a||S.modal)return;
+  if(a.type.startsWith('l3')||a.type.startsWith('l4')){l3Interact(a);return}
   if(a.type==='oven')openBake();else if(a.type==='talk')openTalk(a.ref);else if(a.type==='pad')openBuild(a.ref);else if(a.type.startsWith('pal'))palInteract(a);else if(a.type==='floathome')respawn('The breeze carried you home.');else if(a.type.startsWith('sky'))skyInteract(a);
 }
 
@@ -1504,7 +1519,7 @@ function clearPiece(p){for(const it of p.items){const i=SOC.draw.indexOf(it);if(
 
 /* ---------- journal ---------- */
 function journalHTML(tab){
-  const tabs=[['crystals','Crystals'],['friends','Friends'],['recipes','Recipes'],['palace','Palace'],['sky','Sky'],['kingdom','Kingdom']];
+  const tabs=[['crystals','Crystals'],['friends','Friends'],['recipes','Recipes'],['palace','Palace'],['sky','Sky'],['map','Map'],['kingdom','Kingdom']];
   let h='<div class="tabs">'+tabs.map(([k,n])=>'<button class="tab'+(k===tab?' on':'')+'" data-t="'+k+'">'+n+'</button>').join('')+'</div>';
   if(tab==='crystals'){
     h+='<div class="ch">Where to find every crystal</div><div class="list">'+KIND_ORDER.map(k=>{const d=KINDS[k],n=S.found[k]||0;
@@ -1517,7 +1532,7 @@ function journalHTML(tab){
         '<p><b>Dreams of:</b> '+(S.lovedKnown[f.id]||S.chatted[f.id]?r.name+' ('+r.need.map(k=>ING[k].name).join(' + ')+')':'a treat. Chat to find out.')+'</p>'+
         '<p><b>Would love at the palace:</b> '+(n>=3?PIECES[f.piece].name:'(becomes clear as you grow closer)')+'</p>'+
         '<p><b>Gift:</b> '+(S.gifted[f.id]?sk.name+' — '+sk.text:'comes with three hearts')+'</p>'+(S.hosted[f.id]?'<p class="ok">Lives in the palace garden</p>':'')+'</div></div>'}).join('')+'</div>';
-  }else if(tab==='palace'){h+=palJournalHTML()}else if(tab==='sky'){h+=skyJournalHTML()}else if(tab==='recipes'){
+  }else if(tab==='palace'){h+=palJournalHTML()}else if(tab==='sky'){h+=skyJournalHTML()}else if(tab==='map'){h+=l4MapHTML(false)}else if(tab==='recipes'){
     h+='<div class="ch">Recipes</div><div class="list">'+RECIPES.map(r=>{const got=S.recipes[r.id];
       return '<div class="ak'+(got?' got':'')+'"><div class="gemI" style="--g:rgb('+r.col.map(v=>Math.round(v*255)).join(',')+');clip-path:circle(48%)"></div><div class="at"><b>'+(got?r.name:'Unknown recipe')+'</b><span class="cnt">'+(S.treats[r.id]||0)+' ready to give</span>'+
         '<p>'+r.need.map(k=>dot(ING[k].col)+ING[k].name).join(' + ')+'</p><p>'+(got?r.blurb:'Try mixing these two at the oven.')+'</p></div></div>'}).join('')+'</div>'+
@@ -2478,7 +2493,7 @@ function skyMakeBridge(gl,isl,add){
       if(th){const d=a=>[a[0],a[1]-th,a[2]];quadM(m,d(a0),d(b0),d(a1),d(b1),[0,-1,0],[c[0]*.8,c[1]*.8,c[2]*.8]);
         quadM(m,a0,d(a0),a1,d(a1),[pts[i].nx,0,pts[i].nz].map(v=>-v),[c[0]*.85,c[1]*.85,c[2]*.85]);
         quadM(m,b0,b1,d(b0),d(b1),[pts[i].nx,0,pts[i].nz],[c[0]*.85,c[1]*.85,c[2]*.85])}}};
-  const b={key:isl.id,name:isl.name,stripes:[],posts:[],built:0,done:false,sx:S[0]-ux*.4,sz:S[1]-uz*.4,sy:S[2],far:[E[0]+ux*1.3,E[1]+uz*1.3],axis:[ux,uz],e0:[S[0],S[1]],e1:[E[0],E[1]],path:pts,len,isle:isl,pieces:[null,null,null],rail:null,railItems:[],sky:true,
+  const b={key:isl.id,name:isl.name,stripes:[],posts:[],built:0,done:false,sx:S[0]-ux*.4,sz:S[1]-uz*.4,sy:S[2],far:[E[0]+ux*1.3,E[1]+uz*1.3],axis:[ux,uz],e0:[S[0],S[1]],e1:[E[0],E[1]],path:pts,len,isle:isl,pieces:Array(5).fill(null),rail:null,railItems:[],sky:true,
     msg:isl.name+' is open! '+isl.blurb};
   for(let k=0;k<6;k++){const m=new MB();strip(m,-W/2+k*LW,-W/2+(k+1)*LW,.26,RAIN[k]);
     const it=mbGPU(gl,m,{name:'Sky bridge '+isl.id+' | stripe '+(k+1),emis:[.08,.08,.1]});it.alpha=.16;it.ghost=true;it.glow=.8;add(it);b.stripes.push(it)}
@@ -2496,11 +2511,26 @@ function skyMakeBridge(gl,isl,add){
 const SKY_PIECES={
  straight:{name:'Straight',cost:null,need:0,blurb:'A smooth, easy ride.'},
  wave:{name:'Wave hill',cost:{rose:2},need:1,blurb:'A rolling hill. Slow going up, whoosh going down.'},
+ ribbon:{name:'Ribbon fold',cost:{rose:1,aqua:1},need:2,blurb:'Two camel humps while the road sways, like a ribbon in the wind.'},
  curve:{name:'S-turn',cost:{citrine:2},need:2,blurb:'Swoops left, then right.'},
  boost:{name:'Boost pad',cost:{aqua:2},need:3,blurb:'A burst of rainbow speed.'},
- loop:{name:'Loop-the-loop',cost:{amethyst:2,citrine:1},need:4,blurb:'A full upside-down loop!'}};
-const SKY_PORDER=['straight','wave','curve','boost','loop'];
-const SKY_SLOTS=[.24,.5,.76],SKY_HW=.12;
+ loop:{name:'Loop-the-loop',cost:{amethyst:2,citrine:1},need:4,blurb:'A full upside-down loop!'},
+ spiral:{name:'Spiral',cost:{amethyst:2,aqua:1},need:4,blurb:'A banked circle that climbs, like a rainbow tower.'}};
+const SKY_PORDER=['straight','wave','ribbon','curve','boost','loop','spiral'];
+const SKY_SLOTS=[.14,.31,.5,.69,.86],SKY_HW=.085,SKY_NS=5;
+const SKY_SZ={S:.7,M:1,L:1.45};
+/* a piece is stored as a short string: kind, optional ':S' or ':L' size, optional ':m' mirror. Anything else is ignored. */
+function skyParse(str){
+  if(typeof str!=='string')return null;const a=str.split(':'),k=a[0];if(!Object.prototype.hasOwnProperty.call(SKY_PIECES,k)||k==='straight'||a.length>3)return null;
+  let sz='M',m=1;for(let i=1;i<a.length;i++){if(a[i]==='S'||a[i]==='L')sz=a[i];else if(a[i]==='m')m=-1;else return null}
+  return{k,sz,zs:SKY_SZ[sz],m};
+}
+const skyStr=(k,sz,m)=>k==='straight'?null:k+(sz&&sz!=='M'?':'+sz:'')+(m<0?':m':'');
+function skyCostOf(str){const p=skyParse(str);if(!p)return null;const c=SKY_PIECES[p.k].cost;if(!c)return null;
+  const o=Object.assign({},c);if(p.sz==='L'){const f=Object.keys(o)[0];o[f]+=1}return o}
+function skyCleanPieces(arr){const o=Array(SKY_NS).fill(null);if(!Array.isArray(arr))return o;
+  const src=arr.length===3?[null,arr[0],arr[1],arr[2],null]:arr;
+  for(let i=0;i<SKY_NS;i++){const p=skyParse(src[i]);o[i]=p?skyStr(p.k,p.sz,p.m):null}return o}
 const skyDoneCount=()=>SKY.bridges.filter(b=>b.done).length;
 const skyBridge=id=>SKY.bridges.find(b=>b.key===id);
 /* The three original bridges (Falls, Grove, Village) are rideable too. Read each one's centre line off its stripes. */
@@ -2517,7 +2547,7 @@ function skyAdoptOriginals(){
       bins[i]=a&&c?{y:a.y+(c.y-a.y)*(i-last)/(j-last),n:1,lat:(a.lat/a.n)+((c.lat/c.n)-(a.lat/a.n))*(i-last)/(j-last)}:(a||c)}
     const pts=bins.map((B,i)=>{const t=i/N*L,lat=B.lat/B.n;return{x:A.e0[0]+ux*t+sx*lat,y:B.y+.04,z:A.e0[1]+uz*t+sz*lat,u:i/N}});
     for(let i=1;i<N;i++)pts[i].y=(pts[i-1].y+2*pts[i].y+pts[i+1].y)/4;
-    Object.assign(b,{axis:[ux,uz],e0:A.e0,e1:A.e1,path:pts,len:skyFinishPath(pts),pieces:[null,null,null],rail:null,railItems:[],orig:true,
+    Object.assign(b,{axis:[ux,uz],e0:A.e0,e1:A.e1,path:pts,len:skyFinishPath(pts),pieces:Array(SKY_NS).fill(null),rail:null,railItems:[],orig:true,
       isle:{name:SKY_ORIG[k],y:pts[N].y}});
     SKY.all.push(b)}
   SKY.all.push(...SKY.bridges);
@@ -2529,35 +2559,56 @@ function skyDeck(b,u){
 }
 /* the rail you ride: the deck with the chosen pieces bent into it */
 function skyRailPath(b){
-  const M=420,out=[];
+  const M=420,out=[],bl=Math.max(10,b.len||40),ak=Math.min(1,2*SKY_HW*bl/5.5);
   for(let i=0;i<=M;i++){
     const u=i/M,d=skyDeck(b,u);let up=.2,side=0,al=0,kind=null;
-    for(let si=0;si<3;si++){const c=SKY_SLOTS[si],t=(u-(c-SKY_HW))/(2*SKY_HW);
-      if(t<0||t>1||!b.pieces[si])continue;const ty=b.pieces[si];kind=ty;
-      if(ty==='wave')up+=1.25*Math.pow(Math.sin(Math.PI*t),2);
-      else if(ty==='curve')side+=1.5*Math.sin(2*Math.PI*t);
-      else if(ty==='loop'){const ph=2*Math.PI*t,R=1.7;al+=R*Math.sin(ph)*.9;up+=R*(1-Math.cos(ph));side+=.85*Math.sin(Math.PI*t)}}
+    for(let si=0;si<SKY_NS;si++){const c=SKY_SLOTS[si],t=(u-(c-SKY_HW))/(2*SKY_HW),pc=skyParse(b.pieces[si]);
+      if(t<0||t>1||!pc)continue;const ty=pc.k,z=pc.zs*ak,m=pc.m;kind=ty;
+      if(ty==='wave')up+=1.25*z*Math.pow(Math.sin(Math.PI*t),2);
+      else if(ty==='curve')side+=m*1.5*z*Math.sin(2*Math.PI*t);
+      else if(ty==='ribbon'){up+=1.05*z*Math.pow(Math.sin(2*Math.PI*t),2);side+=m*.95*z*Math.sin(2*Math.PI*t)}
+      else if(ty==='loop'){const ph=2*Math.PI*t,R=1.7*z;al+=R*Math.sin(ph)*.9;up+=R*(1-Math.cos(ph));side+=m*.85*z*Math.sin(Math.PI*t)}
+      else if(ty==='spiral'){const ph=2*Math.PI*t,R=2.0*z;al+=R*Math.sin(ph);side+=m*R*(1-Math.cos(ph));up+=1.7*z*Math.pow(Math.sin(Math.PI*t),2)}}
     const hl=Math.hypot(d.tx,d.tz)||1,hx=d.tx/hl,hz=d.tz/hl;
     out.push({x:d.x+d.nx*side+hx*al,y:d.y+up,z:d.z+d.nz*side+hz*al,nx:d.nx,nz:d.nz,dh:[hx,hz],kind,boost:kind==='boost',loop:kind==='loop'});
   }
   let s=0;for(let i=0;i<=M;i++){const a=out[Math.max(0,i-1)],c=out[Math.min(M,i+1)];let tx=c.x-a.x,ty=c.y-a.y,tz=c.z-a.z;const l=Math.hypot(tx,ty,tz)||1;out[i].tx=tx/l;out[i].ty=ty/l;out[i].tz=tz/l;
     if(i)s+=Math.hypot(out[i].x-out[i-1].x,out[i].y-out[i-1].y,out[i].z-out[i-1].z);out[i].s=s}
+  /* bank into turns: the inside edge tips down, like a real race track */
+  const bk=new Array(M+1).fill(0);
+  for(let i=0;i<=M;i++){const a=out[Math.max(0,i-3)],c=out[Math.min(M,i+3)],ds=(c.s-a.s)||1;
+    const cs=((c.tx-a.tx)*out[i].nx+(c.tz-a.tz)*out[i].nz)/ds;bk[i]=-Math.max(-.55,Math.min(.55,cs*3.4))}
+  for(let pass=0;pass<3;pass++){const c=bk.slice();for(let i=0;i<=M;i++){let t=0,n=0;for(let j=-8;j<=8;j++){const k=i+j;if(k>=0&&k<=M){t+=c[k];n++}}bk[i]=t/n}}
+  for(let i=0;i<=M;i++)out[i].bank=bk[i];
   return out;
+}
+function skyDiamond(g,p,r,col){
+  const t=[p[0],p[1]+r,p[2]],bt=[p[0],p[1]-r*.4,p[2]],e=[[r*.6,0],[0,r*.6],[-r*.6,0],[0,-r*.6]];
+  for(let k=0;k<4;k++){const a=e[k],c=e[(k+1)%4],A=g.vt(p[0]+a[0],p[1],p[2]+a[1],0,1,0,col[0],col[1],col[2]),B=g.vt(p[0]+c[0],p[1],p[2]+c[1],0,1,0,col[0],col[1],col[2]),
+    T=g.vt(t[0],t[1],t[2],0,1,0,col[0],col[1],col[2]),D=g.vt(bt[0],bt[1],bt[2],0,-1,0,col[0],col[1],col[2]);g.tf(A,B,T,[0,1,0]);g.tf(B,A,T,[0,1,0]);g.tf(B,A,D,[0,-1,0]);g.tf(A,B,D,[0,-1,0])}
 }
 function skyRebuildRail(b){
   const gl=R.gl;
   for(const it of b.railItems){palDispose(it);const k=world.items.indexOf(it);if(k>=0)world.items.splice(k,1)}
   b.railItems=[];const r=b.rail=skyRailPath(b),M=r.length-1;
   if(b.orig&&!b.pieces.some(Boolean))return; /* the original bridge is already drawn */
-  const m=new MB(),g=new MB(),hw=.46;
-  for(let i=0;i<M;i++){const a=r[i],c=r[i+1],col=RAIN[(i>>3)%6],sh=.95+.08*((i>>2)%2),cc=col.map(v=>Math.min(1,v*sh*.95+.06));
-    const A0=[a.x+a.nx*hw,a.y,a.z+a.nz*hw],A1=[a.x-a.nx*hw,a.y,a.z-a.nz*hw],B0=[c.x+c.nx*hw,c.y,c.z+c.nz*hw],B1=[c.x-c.nx*hw,c.y,c.z-c.nz*hw];
-    const T=[a.tx,a.ty,a.tz],Nv=[a.nx,0,a.nz],un=[Nv[1]*T[2]-Nv[2]*T[1],Nv[2]*T[0]-Nv[0]*T[2],Nv[0]*T[1]-Nv[1]*T[0]];
-    quadM(m,A0,B0,A1,B1,un,cc);quadM(m,A0,A1,B0,B1,un.map(v=>-v),cc.map(v=>v*.8));
-    if(a.boost&&i%9===0){const p=[a.x,a.y+.03,a.z],f=[a.tx,a.ty,a.tz],q=.34;
+  const m=new MB(),g=new MB(),gold=[1,.82,.32],HW=.88,LN=6,wd=2*HW/LN;
+  const frame=a=>{const S0=[a.nx,0,a.nz],T=[a.tx,a.ty,a.tz],U=[S0[1]*T[2]-S0[2]*T[1],S0[2]*T[0]-S0[0]*T[2],S0[0]*T[1]-S0[1]*T[0]],ul=Math.hypot(U[0],U[1],U[2])||1;U[0]/=ul;U[1]/=ul;U[2]/=ul;
+    const cb=Math.cos(a.bank),sb=Math.sin(a.bank);return{S:[S0[0]*cb+U[0]*sb,S0[1]*cb+U[1]*sb,S0[2]*cb+U[2]*sb],U:[U[0]*cb-S0[0]*sb,U[1]*cb-S0[1]*sb,U[2]*cb-S0[2]*sb]}};
+  const at=(a,F,w,h)=>[a.x+F.S[0]*w+F.U[0]*(h||0),a.y+F.S[1]*w+F.U[1]*(h||0),a.z+F.S[2]*w+F.U[2]*(h||0)];
+  for(let i=0;i<M;i++){const a=r[i],c=r[i+1],Fa=frame(a),Fc=frame(c),sh=.96+.07*((i>>2)%2);
+    for(let j=0;j<LN;j++){const w0=-HW+j*wd,w1=w0+wd,col=RAIN[(LN-1-j)%6].map(v=>Math.min(1,v*sh*.95+.06));
+      quadM(m,at(a,Fa,w1),at(c,Fc,w1),at(a,Fa,w0),at(c,Fc,w0),Fa.U,col)}
+    const dk=[.55,.48,.68];quadM(m,at(a,Fa,-HW,-.02),at(c,Fc,-HW,-.02),at(a,Fa,HW,-.02),at(c,Fc,HW,-.02),Fa.U.map(v=>-v),dk);
+    for(const sg of[-1,1]){const w=sg*(HW+.04);
+      quadM(m,at(a,Fa,w,0),at(c,Fc,w,0),at(a,Fa,w,.3),at(c,Fc,w,.3),Fa.S,gold);
+      quadM(m,at(a,Fa,w,0),at(a,Fa,w,.3),at(c,Fc,w,0),at(c,Fc,w,.3),Fa.S.map(v=>-v),gold);
+      quadM(m,at(a,Fa,w+.07,.3),at(c,Fc,w+.07,.3),at(a,Fa,w-.07,.3),at(c,Fc,w-.07,.3),Fa.U,[1,.92,.55]);
+      if(i%14===3)skyDiamond(g,at(a,Fa,w,.52),.17,[1,.92,.5])}
+    if(a.boost&&i%9===0){const p=[a.x+Fa.U[0]*.03,a.y+Fa.U[1]*.03,a.z+Fa.U[2]*.03],f=[a.tx,a.ty,a.tz],q=.34;
       const v0=g.vt(p[0]+f[0]*q,p[1]+f[1]*q+.02,p[2]+f[2]*q,0,1,0,1,.95,.5),v1=g.vt(p[0]-f[0]*q*.5+a.nx*q*.8,p[1]+.02,p[2]-f[2]*q*.5+a.nz*q*.8,0,1,0,1,.95,.5),v2=g.vt(p[0]-f[0]*q*.5-a.nx*q*.8,p[1]+.02,p[2]-f[2]*q*.5-a.nz*q*.8,0,1,0,1,.95,.5);
       g.tf(v0,v1,v2,[0,1,0]);g.tf(v0,v2,v1,[0,-1,0])}}
-  const its=[mbGPU(gl,m,{name:'rail '+b.key,emis:[.12,.1,.12]})];if(g.i.length)its.push(mbGPU(gl,g,{name:'rail boost '+b.key,emis:[.6,.5,.2],glow:.5}));
+  const its=[mbGPU(gl,m,{name:'rail '+b.key,emis:[.14,.12,.12]})];if(g.i.length)its.push(mbGPU(gl,g,{name:'rail boost '+b.key,emis:[.6,.5,.2],glow:.5}));
   for(const it of its){it.hidden=!b.done;it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);b.railItems.push(it)}
 }
 function skyFrame(dt){
@@ -2630,19 +2681,23 @@ function skyRidePrep(b,dir){
 const skyUnlocked=ty=>skyDoneCount()>=SKY_PIECES[ty].need;
 function skyKitPanel(b,sl,msg){
   PAL.ui.kit={b,sl};
-  const cur=b.pieces;
-  let h='<h1>Track kit</h1><div class="ch">'+b.isle.name+' rainbow track</div><div class="tabs">'+[0,1,2].map(i=>'<button class="tab'+(i===sl?' on':'')+'" data-a="kslot" data-v="'+i+'">Spot '+(i+1)+(cur[i]?': '+SKY_PIECES[cur[i]].name:'')+'</button>').join('')+'</div>';
-  h+='<div class="opts">'+SKY_PORDER.map(ty=>{const p=SKY_PIECES[ty],un=skyUnlocked(ty),isCur=(cur[sl]||'straight')===ty,c=p.cost,ok=un&&(!c||palHave(c)||isCur);
+  const cur=b.pieces,pc=skyParse(cur[sl]);
+  let h='<h1>Track kit</h1><div class="ch">'+b.isle.name+' rainbow track</div><div class="tabs">'+cur.map((v,i)=>{const p=skyParse(v);return '<button class="tab'+(i===sl?' on':'')+'" data-a="kslot" data-v="'+i+'">'+(i+1)+(p?' '+SKY_PIECES[p.k].name:'')+'</button>'}).join('')+'</div>';
+  h+='<div class="opts">'+SKY_PORDER.map(ty=>{const p=SKY_PIECES[ty],un=skyUnlocked(ty),isCur=(pc?pc.k:'straight')===ty,c=p.cost,ok=un&&(!c||palHave(c)||isCur);
     return '<button class="opt" data-a="kpiece" data-v="'+ty+'"'+(ok&&!isCur?'':' disabled')+'><b>'+p.name+(isCur?' (here)':'')+'</b><span>'+(un?p.blurb+(c?' ':''):'Unlocks after '+p.need+' sky bridges are built')+'</span>'+(un&&c?'<span>'+palCostHTML(c)+'</span>':'')+'</button>'}).join('')+'</div>';
+  if(pc){h+='<div class="tabs">'+['S','M','L'].map(z=>'<button class="tab'+(pc.sz===z?' on':'')+'" data-a="ksize" data-v="'+z+'">'+({S:'Small',M:'Medium',L:'Big'})[z]+(z==='L'?' (+1 crystal)':'')+'</button>').join('')+'<button class="tab'+(pc.m<0?' on':'')+'" data-a="kmirror" data-v="1">Flip left/right</button></div>'}
   if(msg)h+='<p class="msg">'+msg+'</p>';
   h+='<div class="row"><button class="go" data-a="kride" data-v="1">Ride to '+b.isle.name+'</button><button class="go alt" data-a="kride" data-v="-1">Ride back</button></div><div class="row"><button class="go alt" data-a="close">Close</button></div><p class="small">Changing a piece gives its crystals back.</p>';
   PANEL.close=()=>closePanel();
   PANEL.kslot=v=>skyKitPanel(b,+v);
-  PANEL.kpiece=ty=>{const p=SKY_PIECES[ty];if(!skyUnlocked(ty))return;const old=cur[sl];
-    if(old&&SKY_PIECES[old].cost)palPay(SKY_PIECES[old].cost,-1);
-    if(p.cost){if(!palHave(p.cost)){if(old&&SKY_PIECES[old].cost)palPay(SKY_PIECES[old].cost,1);return}palPay(p.cost,1)}
-    cur[sl]=ty==='straight'?null:ty;skyRebuildRail(b);Snd.chime(4);burst(P.x,P.y+.5,P.z,20,[[1,.9,.6],[.8,.9,1]],2,.2,1.2);
-    skyKitPanel(b,sl,p.name+' set. Try a ride!')};
+  /* swap what is in this spot for a new piece string, paying and refunding crystals */
+  const set=(ns,say)=>{const old=cur[sl],oc=skyCostOf(old),nc=skyCostOf(ns);
+    if(oc)palPay(oc,-1);
+    if(nc){if(!palHave(nc)){if(oc)palPay(oc,1);skyKitPanel(b,sl,'Not enough crystals for that.');return}palPay(nc,1)}
+    cur[sl]=ns;skyRebuildRail(b);Snd.chime(4);burst(P.x,P.y+.5,P.z,20,[[1,.9,.6],[.8,.9,1]],2,.2,1.2);skyKitPanel(b,sl,say)};
+  PANEL.kpiece=ty=>{if(!Object.prototype.hasOwnProperty.call(SKY_PIECES,ty)||!skyUnlocked(ty))return;const o=skyParse(cur[sl]);set(skyStr(ty,o?o.sz:'M',o?o.m:1),SKY_PIECES[ty].name+' set. Try a ride!')};
+  PANEL.ksize=z=>{const o=skyParse(cur[sl]);if(!o||(z!=='S'&&z!=='M'&&z!=='L'))return;set(skyStr(o.k,z,o.m),'Size changed.')};
+  PANEL.kmirror=()=>{const o=skyParse(cur[sl]);if(!o)return;set(skyStr(o.k,o.sz,-o.m),'Flipped.')};
   PANEL.kride=v=>{closePanel();skyRidePrep(b,+v)};
   openPanel(h);
 }
@@ -2658,14 +2713,745 @@ function skyJournalHTML(){
   let h='<div class="ch">The Sky Archipelago</div><div class="list">';
   for(const isl of SKY_I){const b=skyBridge(isl.id),open=b.done,can=allowedZones[isl.from||'village'];
     const rb=[S.rides[isl.id+'+'],S.rides[isl.id+'-']].filter(v=>v!=null);
-    h+='<div class="ak'+(open?' got':'')+'"><div class="gemI" style="--g:'+(open?'#8fe0a8':'#cfc3e8')+'"></div><div class="at"><b>'+(open?isl.name:'???')+'</b><span class="cnt">'+(open?'Open · '+b.pieces.filter(Boolean).length+' of 3 track pieces':(can?'Build the rainbow bridge to open it':'Build the earlier bridges first'))+'</span><p>'+(open?isl.blurb:'Beyond the clouds, a new island waits.')+'</p>'+
+    h+='<div class="ak'+(open?' got':'')+'"><div class="gemI" style="--g:'+(open?'#8fe0a8':'#cfc3e8')+'"></div><div class="at"><b>'+(open?isl.name:'???')+'</b><span class="cnt">'+(open?'Open · '+b.pieces.filter(Boolean).length+' of '+SKY_NS+' track pieces':(can?'Build the rainbow bridge to open it':'Build the earlier bridges first'))+'</span><p>'+(open?isl.blurb:'Beyond the clouds, a new island waits.')+'</p>'+
       (open&&rb.length?'<p><b>Best ride:</b> '+Math.min(...rb).toFixed(1)+' seconds</p>':'')+'</div></div>'}
   h+='<div class="ak got"><div class="at"><b>Track kit</b><p>'+SKY_PORDER.slice(1).map(k=>(skyUnlocked(k)?'<b>':'<span style="opacity:.55">')+SKY_PIECES[k].name+(skyUnlocked(k)?'</b>':' (after '+SKY_PIECES[k].need+' bridges)</span>')).join(' · ')+'</p><p>Finish a sky bridge, stand at its middle, and press R to design your ride.</p></div></div>';
   return h+'</div>';
 }
 
+/* ---------- Level 3, stage 1: the Grey Reach ----------
+   Grey creeps up on the horizon, a door appears, and Chloe leads her four friends into a land that has lost its colour.
+   Premise test: one gate that needs every friend, one loyalty test, and the first stone, the Pearl. */
+const G3={x:-430,z:-260,R:44};
+const L3={built:false,in:false,items:[],dyn:[],door:null,back:null,ped:[],gate:null,gateOpen:0,pearl:null,glim:null,
+  lure:0,lureT:0,party:false,carry:false,srcR:0,slab:null,blk:null,
+  lamps:[],moon:null,moonAt:null,moonCarry:null,lampT:[0,0,0,0],shade:{on:false,x:0,z:0,h:0,st:0,y:0},wispHold:false};
+/* stage 2, the Moon Garden: four lanterns, each woken by a different friend's skill, then the Moonstone.
+   Shade, a grey twin of Chloe, tries to keep Wisp. Chloe wins her over by giving, not by fighting. */
+const L3_LAMPS=[{dx:-17,dz:8,id:'pip',up:3.6},{dx:-17,dz:-3,id:'biscuit',up:1.9},{dx:17,dz:-3,id:'wisp',up:1.9},{dx:17,dz:8,id:'tumble',up:11.2}];
+const L3_MOON={dx:0,dz:5},L3_STAND={dx:4,dz:17};
+const l3Lit=i=>((S.l3.lit|0)>>i)&1;
+const l3Count=()=>[0,1,2,3].filter(l3Lit).length;
+const l3Gems=()=>{let n=0;for(const k in S.gems)n+=Math.max(0,S.gems[k]|0);return n};
+const l3Fast=()=>{let m=99;for(const k in S.rides)if(/^isle/.test(k)&&S.rides[k]<m)m=S.rides[k];return m};
+const L3_PAR=3.0,l3RideOk=()=>l3Fast()<L3_PAR;
+const l3Fr=id=>SOC.friends.find(f=>f.def.id===id);
+const l3H=(x,z)=>{const dx=x-G3.x,dz=z-G3.z,e=Math.hypot(dx,dz)/G3.R;
+  let y=(fbm(x*.045,z*.045)-.5)*1.3;
+  y-=sstep(.74,1,e)*9;
+  y+=sstep(-9,-15,dz)*2.1;                                  /* the garden terrace in the north */
+  return y};
+const l3Floor=(x,z)=>Math.hypot(x-G3.x,z-G3.z)<74?-20+(fbm(x*.04,z*.04)-.5)*3:null;
+const l3Dist=(a,b)=>Math.hypot(a.x-b.x,a.z-b.z);
+
+/* ---- skill gates: places only the right friend's skill can reach (tuned from measured jump and flight heights) ----
+   Jump + hop rises about 1.4 m, or 1.85 m with Pip's hop. A flight with the wing meter at half strength climbs about 7 m,
+   or 11.5 m with Tumble's wings. The stairs end in a 1.65 m step and the perches sit 9.5 m up, between those numbers. */
+const L3_STEP=[.75,2.05,3.7],L3_PERCH=9.5,L3_WINGK=.5;
+function l3Stairs(B,hfn,x,z){
+  const base=Math.max(hfn(x,z),hfn(x+6.6,z),hfn(x+3.3,z)),col=[.78,.76,.88];
+  for(let i=0;i<3;i++)boxM(B,x+(i+.5)*2.2,base-.4,z,2.2,L3_STEP[i]+.4,2.4,i===2?[.84,.8,.95]:col);
+  for(let i=0;i<3;i++){const cx=x+(i+.5)*2.2;blockers.push({x0:cx-1.1,x1:cx+1.1,z0:z-1.2,z1:z+1.2,y0:base-30,y1:base+L3_STEP[i],round:false,cx,cz:z,r:1.3})}   /* solid sides, so the steps cannot be walked through */
+  return{x:x+5.5,z,top:base+L3_STEP[2],cx:x+3.3}}
+function l3Perch(B,hfn,x,z){
+  const base=hfn(x,z);cylM(B,x,base+L3_PERCH-.7,z,2.3,.7,[.88,.86,.96],16,2.0);
+  for(let k=0;k<5;k++)blob(B,x+Math.cos(k*1.3)*1.2,base+L3_PERCH-1.2-k*.2,z+Math.sin(k*1.3)*1.2,.7,k,.8,[.92,.9,1],[.8,.8,.95],.1,8,6);
+  return{x,z,top:base+L3_PERCH}}
+/* where the air is still: wings do not lift Chloe, so only the hop can reach the top of the stairs */
+const L3_STILL=[];
+function l3WingK(){return(L3.in&&S.l3.pearl)||L4.in?L3_WINGK:1}
+function l3Still(dt){
+  if(!P.flying)return;
+  const cur=L4.in==='hollow'?'h':L4.in==='castle'?'c':(L3.in&&S.l3.pearl?'r':null);
+  for(const z of L3_STILL){if(z.rg===cur&&Math.hypot(P.x-z.x,P.z-z.z)<z.r){P.flying=false;P.vy=Math.min(P.vy,2);
+    if(!S.hint.l3still){S.hint.l3still=1;toast('The air is still here. Wings will not lift you. Jump, then tap again for the hop.',5)}break}}
+}
+function l3Build(gl){
+  if(L3.built)return;L3.built=true;
+  const rnd=mulberry(31337),R=(a,b)=>a+rnd()*(b-a);
+  const mk0=(name,col,em)=>({name,vao:SOC.sph.vao,count:SOC.sph.count,mat:{base:col,emis:em,metal:0,name:''},model:M4.id(),skin:false,hidden:true,glow:.4,alpha:1,mode:0,noGrey:false});
+  const push=(it,ground_,reach)=>{it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);if(ground_)ground.add(it,ground_);if(reach)L3.items.push(it);return it};
+  /* the island */
+  {const t=terrain(gl,{x0:G3.x-G3.R-4,x1:G3.x+G3.R+4,z0:G3.z-G3.R-4,z1:G3.z+G3.R+4,step:1.3,h:l3H,
+    inside:(x,z)=>Math.hypot(x-G3.x,z-G3.z)<G3.R*1.04,
+    col:(x,z,y,ny)=>{const n=fbm(x*.11,z*.11),edge=sstep(-1.5,-5,y);
+      return cmix(cmix([.62,.86,.6],[.86,.72,.92],n),[.55,.5,.7],edge+(1-ny)*.8)}});
+   t.name='grey reach';
+   const m=t;m.pos=t.pos;L3.items.push(t);world.items.push(t);t.nm=M4.nrm(t.model);t.nmDirty=false;ground.add(t,'grey')}
+  /* the mist under the island: a floor to land on if Chloe falls */
+  {const f=terrain(gl,{x0:G3.x-76,x1:G3.x+76,z0:G3.z-76,z1:G3.z+76,step:6,h:(x,z)=>l3Floor(x,z)??-26,inside:(x,z)=>l3Floor(x,z)!=null,
+    col:(x,z,y)=>[.9,.88,.98]});f.name='grey mist';f.pos=f.idx=null;push(f,null,true)}
+  /* colourful things that are drained of colour */
+  const deco=new Batch(),B2=new Batch();
+  const okXZ=(x,z)=>{const dx=x-G3.x,dz=z-G3.z,e=Math.hypot(dx,dz)/G3.R;if(e>.82)return false;
+    if(Math.abs(dx)<4.5&&dz>-34&&dz<34)return false;                   /* keep the central path clear */
+    if(dz<-14&&dz>-36&&Math.abs(dx)<14)return false;
+    for(const l of L3_LAMPS)if(Math.hypot(dx-l.dx,dz-l.dz)<4.5)return false;
+    if(Math.hypot(dx-L3_MOON.dx,dz-L3_MOON.dz)<3.5)return false;return true};
+  const at=(x,z)=>l3H(x,z);
+  for(let i=0,n=0;n<70&&i<900;i++){const x=G3.x+R(-40,40),z=G3.z+R(-40,40);if(!okXZ(x,z))continue;n++;
+    const y=at(x,z),k=rnd(),c=[[1,.5,.65],[1,.82,.35],[.55,.7,1],[.85,.55,1]][i%4];
+    cone(B2.get(),x,y,z,.05,.45,[.45,.8,.45],5);blob(B2,x,y+.5,z,.16+k*.1,i,.8,c,[c[0]*.8,c[1]*.8,c[2]*.8],.12,8,6)}
+  for(let i=0,n=0;n<16&&i<500;i++){const x=G3.x+R(-38,38),z=G3.z+R(-38,38);if(!okXZ(x,z))continue;n++;
+    const y=at(x,z),c=[[.55,.9,1],[1,.6,.9],[1,.85,.4],[.7,.6,1]][i%4];
+    for(let j=0;j<4;j++)cone(deco.get(),x+(j-1.5)*.18,y-.05,z+(j%2)*.2,.14+.05*(j%2),.9+rnd()*1.1,c,6)}
+  for(let i=0,n=0;n<11&&i<500;i++){const x=G3.x+R(-38,38),z=G3.z+R(-38,38);if(!okXZ(x,z))continue;n++;
+    const y=at(x,z),s=.8+rnd()*.7;cylM(deco,x,y-.1,z,.22*s,2.4*s,[.62,.42,.34],7,.15*s);
+    blob(deco,x,y+2.7*s,z,1.3*s,i,.85,[.5,.85,.5],[.9,.55,.75],.2,10,7)}
+  for(let i=0,n=0;n<9&&i<500;i++){const x=G3.x+R(-38,38),z=G3.z+R(-38,38);if(!okXZ(x,z))continue;n++;
+    const y=at(x,z);blob(deco,x,y+.35,z,.6+rnd()*.5,i,.7,[.8,.78,.9],[.62,.6,.75],.2,9,6)}
+  for(const it of batchItems(gl,deco,{name:'reach decor'}).concat(batchItems(gl,B2,{name:'reach flowers'})))push(it,null,true);
+  /* the garden gate: two pillars and a slab, with four glowing stones in front of it */
+  const gz=G3.z-27,gy=l3H(G3.x,gz),stone=[.78,.76,.86],B3=new Batch();
+  boxM(B3,G3.x-3.2,gy-1,gz,1.3,5.8,1.5,stone);boxM(B3,G3.x+3.2,gy-1,gz,1.3,5.8,1.5,stone);boxM(B3,G3.x,gy+4.7,gz,8.2,.9,1.5,stone);
+  boxM(B3,G3.x-21.4,gy-8,gz,37.2,13,1.2,[.7,.68,.8]);boxM(B3,G3.x+21.4,gy-8,gz,37.2,13,1.2,[.7,.68,.8]);
+  for(let i=0;i<5;i++)blob(B3,G3.x+(i-2)*1.6,gy+5.9,gz,.55,i,.8,[.85,.75,1],[.7,.6,.95],.1,8,6);
+  for(const it of batchItems(gl,B3,{name:'garden gate'}))push(it,null,true);
+  /* walls that reach past the island, and up into the sky, so the gate cannot be flown around */
+  blockers.push({x0:G3.x-90,x1:G3.x-2.6,z0:gz-.8,z1:gz+.8,y0:gy-30,y1:gy+90,round:false,cx:G3.x-46,cz:gz,r:44},
+                {x0:G3.x+2.6,x1:G3.x+90,z0:gz-.8,z1:gz+.8,y0:gy-30,y1:gy+90,round:false,cx:G3.x+46,cz:gz,r:44});
+  L3.gate={x:G3.x,z:gz,y:gy};
+  {const B=new Batch();boxM(B,0,0,0,5.3,4.8,1,[.7,.68,.82]);const it=batchItems(gl,B,{name:'gate slab',emis:[.05,.04,.08]})[0];
+   L3.slab=it;L3.blk={x0:G3.x-2.6,x1:G3.x+2.6,z0:gz-.8,z1:gz+.8,y0:gy-30,y1:gy+90,round:false,cx:G3.x,cz:gz,r:2.6};blockers.push(L3.blk);push(it,null,true)}
+  /* four stones */
+  for(let i=0;i<4;i++){const x=G3.x+(i-1.5)*5,z=G3.z-20.5+Math.abs(i-1.5)*.9,y=l3H(x,z),B=new Batch();
+    cylM(B,x,y-.1,z,.9,.45,[.74,.72,.84],14);
+    const it=batchItems(gl,B,{name:'gate stone',keep:true})[0];push(it,'grey',true);
+    const rB=new Batch();ringM(rB,x,y+.37,z,.35,.72,[1,.95,.7]);const ring=batchItems(gl,rB,{name:'gate stone glow',emis:[.55,.5,.3]})[0];ring.noGrey=true;push(ring,null,true);
+    L3.ped.push({x,y:y+.35,z,ring,friend:null,ready:false})}
+  /* the pearl's plinth, behind the gate */
+  {const x=G3.x,z=G3.z-33.5,y=l3H(x,z),B=new Batch();cylM(B,x,y-.1,z,.7,.7,[.78,.76,.88],12,.5);
+   push(batchItems(gl,B,{name:'plinth',keep:true})[0],'grey',true);L3.pearlAt={x,y:y+1.35,z}}
+  /* the Moon Garden: four lanterns and a plinth for the Moonstone */
+  for(let i=0;i<4;i++){const l=L3_LAMPS[i],x=G3.x+l.dx,z=G3.z+l.dz,y=l3H(x,z),B=new Batch(),st=[.76,.74,.86];let top=null;
+    if(l.id==='pip'){top=l3Stairs(B,l3H,x,z);L3_STILL.push({x:top.cx,z,r:10,rg:'r'})}                                              /* three steps; the last is only reachable with Pip's hop */
+    else if(l.id==='biscuit'){boxM(B,x,y-.1,z,2.2,1.1,1.4,[.8,.7,.7]);cylM(B,x,y+1,z,.12,.7,st,6)}                                 /* a little table */
+    else if(l.id==='wisp'){for(let k=0;k<9;k++){const a=k/9*6.28,fx=x+Math.cos(a)*1.7,fz=z+Math.sin(a)*1.7,fy=l3H(fx,fz);cone(B.get(),fx,fy,fz,.05,.5,[.45,.8,.45],5);blob(B,fx,fy+.55,fz,.2,k,.8,[1,.6,.8],[.9,.5,.7],.12,8,6)}cylM(B,x,y-.1,z,.14,1.9,[.5,.7,.5],6)}
+    else{cylM(B,x,y-.1,z,.2,3.2,st,8,.1);for(let k=0;k<4;k++)blob(B,x+Math.cos(k*2.1)*.8,y+2.9+k*2.2,z+Math.sin(k*2.1)*.8,.45,k,.8,[.9,.9,1],[.8,.8,.95],.1,8,6)}   /* a thin pole, with cloud-puffs going up */
+    for(const it of batchItems(gl,B,{name:'lamp base',keep:true}))push(it,l.id==='tumble'?null:'grey',true);
+    const px=top?top.x:x,pz=top?top.z:z,gy0=top?top.top:y;
+    const rB=new Batch();ringM(rB,px,gy0+.03,pz,l.id==='wisp'?2.2:1.7,l.id==='wisp'?2.5:2.0,[1,.95,.7]);const ring=batchItems(gl,rB,{name:'lamp glow',emis:[.5,.45,.3]})[0];ring.noGrey=true;push(ring,null,true);
+    const glob=mk0('lamp',[.82,.82,.9,1],[.15,.15,.2]);
+    L3.lamps.push({x:px,z:pz,y:top?gy0+1.3:y+l.up,gy:gy0,id:l.id,ring,glob})}
+  {const x=G3.x+L3_MOON.dx,z=G3.z+L3_MOON.dz,y=l3H(x,z),B=new Batch();cylM(B,x,y-.1,z,.8,1.1,[.78,.76,.9],12,.55);
+   push(batchItems(gl,B,{name:'moon plinth',keep:true})[0],'grey',true);L3.moonAt={x,y:y+1.75,z}}
+  /* the way home: a small arch at the south edge */
+  {const x=G3.x,z=G3.z+31,y=l3H(x,z);L3.back={x,y,z};l3Arch(gl,x,y,z,0,push,'return door')}
+  /* dynamic bits: pearl, glimmer */
+  const mk=(name,col,em)=>({name,vao:SOC.sph.vao,count:SOC.sph.count,mat:{base:col,emis:em,metal:0,name:''},model:M4.id(),skin:false,hidden:true,glow:1,alpha:1,mode:0,noGrey:true});
+  L3.pearl=mk('pearl',[.97,.95,1,1],[.55,.55,.62]);L3.glim=mk('glimmer',[1,.9,.5,1],[.9,.7,.2]);
+  L3.moon=mk('moonstone',[.82,.9,1,1],[.4,.5,.75]);L3.moonCarry=false;
+  SOC.draw.push(L3.pearl,L3.glim,L3.moon);for(const l of L3.lamps)SOC.draw.push(l.glob);
+  /* friends and Chloe keep their colours */
+  for(const it of cat.items)it.noGrey=true;for(const it of friend.items)it.noGrey=true;for(const f of SOC.friends)if(f.it)f.it.noGrey=true;
+  /* the clouds beneath the Reach hold Chloe up too */
+  const cf=ground.floorFn;ground.floorFn=(x,z)=>{const y=cf?cf(x,z):null;return y!=null?y:l3Floor(x,z)};
+  l3Door(gl,push);
+}
+/* a stone arch with a shimmering grey doorway */
+function l3Arch(gl,x,y,z,yaw,push,name){
+  const B=new Batch(),stone=[.8,.78,.9];
+  archM(B,x,y+.1,z,1.55,.7,.5,stone,yaw,16);
+  boxM(B,x+Math.cos(yaw)*-1.55,y-.5,z+Math.sin(yaw)*1.55,.6,1.7,.7,stone,yaw);boxM(B,x+Math.cos(yaw)*1.55,y-.5,z-Math.sin(yaw)*1.55,.6,1.7,.7,stone,yaw);
+  const fr=batchItems(gl,B,{name,emis:[.04,.03,.07]});for(const it of fr)push(it,null,true);
+  const P2=new Batch();boxM(P2,x,y+.1,z,2.7,3.0,.05,[.92,.92,1],yaw);
+  const portal=batchItems(gl,P2,{name:name+' portal',emis:[.55,.55,.65],alpha:.5})[0];portal.glow=.8;portal.noGrey=true;push(portal,null,true);
+  return{frame:fr,portal}
+}
+/* the door at home: find a flat piece of cloud to the north and give it a little platform */
+function l3Door(gl,push){
+  /* the door stands on the palace lawn, on a free patch of the home island */
+  let best=null;
+  for(const[x,z]of[[4.6,4.4],[5.2,3.9],[-5,4.4],[1.2,5.7],[-1.2,5.7]]){
+    let ok=true,hi=-1e9;for(const dx of[-1.9,-1,0,1,1.9])for(const dz of[-.9,0,.9]){const q=ground.query(x+dx,z+dz,40);if(!q||q.zone!=='spire'){ok=false;break}hi=Math.max(hi,q.y)}
+    if(ok&&!blockers.some(b=>x>b.x0-2.3&&x<b.x1+2.3&&z>b.z0-1.2&&z<b.z1+1.2)){best={x,z,y:hi};break}}
+  if(!best)best={x:4.6,z:4.4,y:ground.query(4.6,4.4,40).y};
+  L3.daisGrp={on:false};L3.doorDais=[];
+  const d=l3Arch(gl,best.x,best.y,best.z,0,push,'grey door');
+  const BM=new Batch();cylM(BM,best.x,best.y,best.z,.9,46,[.9,.9,1],14,.35);
+  const beam=batchItems(gl,BM,{name:'door beam',emis:[.5,.5,.62],alpha:.28})[0];beam.glow=.8;beam.noGrey=true;push(beam,null,true);
+  L3.door={x:best.x,y:best.y,z:best.z,items:[...d.frame,d.portal,beam]};
+  for(const it of L3.door.items){it.hidden=true;const i=L3.items.indexOf(it);if(i>=0)L3.items.splice(i,1)}
+}
+
+/* ---------- state ---------- */
+function l3Party(){return SOC.friends.filter(f=>!(f.def.id==='tumble'&&L3.lure>=1&&L3.lure<3)&&!(f.def.id==='wisp'&&(S.l3.shade|0)===1))}
+function l3SetPos(f,x,z,dt,speed){
+  const dx=x-f.x,dz=z-f.z,d=Math.hypot(dx,dz);
+  if(d>.05){const s=Math.min(d,speed*dt);f.x+=dx/d*s;f.z+=dz/d*s;if(!f.pip)f.h+=angDiffS(f.h,Math.atan2(dx,dz))*Math.min(1,dt*8)}
+  const g=ground.query(f.x,f.z,(L3.in?P.y:f.y)+2.2);if(g)f.y=g.y;
+  if(f.pip){friend.x=f.x;friend.z=f.z;friend.y=f.y}
+  return d
+}
+function l3Enter(){
+  L3.in=true;allowedZones.grey=true;
+  burst(P.x,P.y+1,P.z,40,[.85,.85,1],3,.25,1.5);flash=1;Snd.fanfare&&Snd.fanfare();
+  P.x=L3.back.x;P.z=L3.back.z-9.5;P.y=l3H(P.x,P.z)+.05;P.vx=P.vz=P.vy=0;P.grounded=true;P.flying=false;P.zone='grey';P.h=Math.PI;
+  P.lastSafe={x:P.x,y:P.y,z:P.z,zone:'grey'};CAM.yaw=0;
+  L3.party=true;L3.lure=S.l3.pearl?3:0;L3.carry=!!S.l3.pearl;
+  for(const f of SOC.friends){f.x=P.x+rnd(-1.5,1.5);f.z=P.z-rnd(1,2.5);f.y=P.y;if(f.pip){friend.x=f.x;friend.z=f.z;friend.y=f.y}}
+  if(!(S.treats.cookie>=3))S.treats.cookie=3;
+  if(S.learned&&S.power<2)S.power=2;
+  L3.shade.on=false;L3.shade.st=S.l3.shade|0;L3.wispHold=false;L3.lampT=[0,0,0,0];
+  if(S.l3.pearl&&(S.l3.shade|0)===1){const st=L3_STAND,w=l3Fr('wisp');L3.shade.x=G3.x+st.dx;L3.shade.z=G3.z+st.dz;L3.shade.on=true;L3.shade.st=2;w.x=G3.x+st.dx+1.4;w.z=G3.z+st.dz;w.it.tint=[.55,.56,.62,1];L3.wispHold=true}
+  l3Gate(S.l3.pearl?1:0,true);S.l3.entered=1;
+  for(const p of L3.ped){p.friend=null;p.ready=false}
+  toast('Everything here has lost its colour. Stay together, friends.',5);
+}
+function l3Leave(){
+  L3.in=false;L4.in=null;L4.hold=false;L4.twin.on=false;L3.party=false;L3.lure=0;L3.glim.hidden=true;
+  for(const f of SOC.friends){f.it&&(f.it.tint=null);const pad=SOC.pads.find(p=>p.kind===f.def.piece);if(pad)hostPlace(f,pad);else{f.x=f.home.x;f.z=f.home.z;if(f.home.y!=null)f.y=f.home.y;if(f.pip){friend.x=f.x;friend.z=f.z}}}
+  for(const p of L3.ped){p.friend=null;p.ready=false}
+  const d=L3.door;P.x=d.x;P.z=d.z+3.2;P.y=d.y;P.vx=P.vz=P.vy=0;P.grounded=true;P.zone='spire';P.lastSafe={x:P.x,y:P.y,z:P.z,zone:'spire'};
+  flash=1;burst(P.x,P.y+1,P.z,30,[1,.9,1],3,.25,1.5);toast('Back home. The grey is still out there.',4);
+}
+function l3Gate(open,instant){
+  if(instant)L3.gateOpen=open;
+  if(open&&L3.blk){const i=blockers.indexOf(L3.blk);if(i>=0)blockers.splice(i,1)}
+  else if(!open&&L3.blk&&!blockers.includes(L3.blk))blockers.push(L3.blk);
+  L3.gateWant=open;
+}
+function l3Cands(cand){
+  if(L3.door&&S.l3.door&&!L3.in&&!L4.in&&S.l3.end!==1)cand('l3door',null,L3.door.x,L3.door.y,L3.door.z,2.8,S.l3.moon?'Open the World Map':'Step through the door');
+  l4Cands(cand);
+  if(!L3.in)return;
+  const b=L3.back;cand('l3back',null,b.x,b.y,b.z,2.4,'Go back home');
+  const tu=l3Fr('tumble');if(tu&&(L3.lure===1||L3.lure===2))cand('l3call',tu,tu.x,tu.y,tu.z,2.8,'Give Tumble a Snow-mint Cookie');
+  if(!L3.gateWant&&L3.lure!==1&&L3.lure!==2)for(let i=0;i<4;i++){const p=L3.ped[i];cand('l3ped',i,p.x,p.y,p.z,1.9,p.friend?'Call '+p.friend.def.name+' back':'Ask a friend to stand here')}
+  if(L3.gateWant&&!S.l3.pearl){const a=L3.pearlAt;cand('l3pearl',null,a.x,a.y-1,a.z,2.4,'Ask Pip to carry the Pearl')}
+  if(S.l3.pearl&&!S.l3.moon){
+    for(let i=1;i<3;i++){const l=L3.lamps[i];if(l3Lit(i))continue;
+      cand('l3lamp',i,l.x,l.gy,l.z,2.4,i===1?'Offer two treats':'Hold the Magic button to wake the flowers')}
+    if(l3Count()===4&&L3.moonAt)cand('l3moon',null,L3.moonAt.x,L3.moonAt.y-1,L3.moonAt.z,2.4,'Lift the Moonstone');
+    const sh=L3.shade;if((S.l3.shade|0)===1&&sh.st===2)cand('l3shade',null,sh.x,sh.y,sh.z,3,'Give Shade a crystal')}
+}
+function l3Light(i){
+  if(l3Lit(i))return;S.l3.lit=(S.l3.lit|0)|(1<<i);const l=L3.lamps[i];
+  burst(l.x,l.y,l.z,45,[1,.9,.5],3,.26,1.8);Snd.chime&&Snd.chime(3);flash=.3;
+  const say=['Pip: “I knew you could jump that high!”','Biscuit: “Two treats for one lantern. A fair trade!”','Wisp: “Look, the flowers remember their colours.”','Tumble: “Told you the wings were good for something.”'][i];
+  toast(say,4.5);
+  if(l3Count()===4)setTimeout(()=>toast('All four lanterns are lit. The Moonstone glows on its plinth.',5),4600);
+  saveGame();
+}
+function l3LampUse(i){
+  if(i===0){if(!S.skills.hop){toast('The ledge is too high. Pip\'s hop skill would help.',4);return}
+    P.vy=8;P.grounded=false;P.hopped=true;burst(P.x,P.y+.3,P.z,14,[1,.9,1],1.6,.18);l3Light(0)}
+  else if(i===1){let need=2;const ks=Object.keys(S.treats).filter(k=>S.treats[k]>0);let have=ks.reduce((a,k)=>a+S.treats[k],0);
+    if(have<need){toast('The lantern wants two treats. Bake at the palace oven. Biscuit\'s batch skill makes two at a time.',5);return}
+    for(const k of ks){while(S.treats[k]>0&&need>0){S.treats[k]--;need--}}l3Light(1)}
+}
+function l3Interact(a){
+  if(a.type.startsWith('l4')){l4Interact(a);return}
+  if(a.type==='l3door'){if(S.l3.moon)l4MapPanel();else l3Enter();return}
+  if(a.type==='l3back'){l3Leave();return}
+  if(a.type==='l3call'){
+    const tu=a.ref;if(!(S.treats.cookie>0))S.treats.cookie=1;
+    S.treats.cookie--;L3.lure=3;L3.glim.hidden=true;tu.it.tint=null;
+    burst(tu.x,tu.y+1,tu.z,40,[.7,1,.9],3,.25,1.5);Snd.chime&&Snd.chime(3);flash=.4;
+    toast('Tumble: “...Thanks. That glimmer was cold. The cookie is warm.”',5.5);return}
+  if(a.type==='l3ped'){
+    const i=a.ref,p=L3.ped[i];
+    if(p.friend){p.friend=null;p.ready=false;return}
+    const free=l3Party().filter(f=>!L3.ped.some(q=>q.friend===f)).sort((x,y)=>l3Dist(x,P)-l3Dist(y,P))[0];
+    if(!free){toast('Every friend is already helping.',3);return}
+    p.friend=free;p.ready=false;toast(free.def.name+' goes to the glowing stone.',3);return}
+  if(a.type==='l3lamp'){l3LampUse(a.ref);return}
+  if(a.type==='l3shade'){
+    if(l3Gems()<1){toast('Shade wants something that is really yours. Go home through the arch, find a crystal, and come back.',5);return}
+    let best=null;for(const k in S.gems)if((S.gems[k]|0)>0&&(!best||S.gems[k]>S.gems[best]))best=k;
+    S.gems[best]--;S.l3.shade=2;L3.shade.st=3;L3.wispHold=false;const w=l3Fr('wisp');w.it.tint=null;
+    burst(L3.shade.x,L3.shade.y+1,L3.shade.z,50,[1,.95,.7],3,.28,2);Snd.chime&&Snd.chime(4);flash=.5;
+    toast('Shade: “You gave it away... and you still smiled. I do not understand.”',6);
+    setTimeout(()=>toast('Wisp: “She was not mean. She was lonely, like the rest of this place.”',6),6500);return}
+  if(a.type==='l3moon'){
+    if((S.l3.shade|0)<2){toast('Wisp is still with Shade. Help her first.',4);return}
+    if(!l3RideOk()){toast('The Moonstone is cold. It wakes for a fast rider. Ride a sky bridge in under 3 seconds (your best is '+(l3Fast()<99?l3Fast().toFixed(1)+' s':'none yet')+'). Boost pads on the track kit help.',6);return}
+    S.l3.moon=1;L3.moonCarry=true;burst(L3.moonAt.x,L3.moonAt.y,L3.moonAt.z,60,[.8,.9,1],3,.3,2);flash=.6;Snd.fanfare&&Snd.fanfare();saveGame();
+    openPanel('<h1>The Moonstone</h1><div class="ch">Stage 2 complete</div><p>Four lanterns lit, one lonely twin won over, and a sky bridge ridden in under three seconds. Wisp carries the Moonstone now, and a soft blue light floats above her.</p><p>Shade is still out there, watching from a distance. She did not take anything this time.</p><p class="msg">One stone is left: the Alexandrite. Go home and open the World Map at the grey door to find Dusk Hollow.</p><div class="row"><button class="go" data-a="close">Keep exploring</button></div>');
+    PANEL.close=closePanel;return}
+  if(a.type==='l3pearl'){
+    S.l3.pearl=1;L3.carry=true;burst(L3.pearlAt.x,L3.pearlAt.y,L3.pearlAt.z,60,[1,1,1],3,.3,2);flash=.6;Snd.fanfare&&Snd.fanfare();
+    for(const p of L3.ped){p.friend=null;p.ready=false}
+    saveGame();
+    openPanel('<h1>The Pearl</h1><div class="ch">Stage 1 complete</div><p>Chloe does not carry the pearl. Pip does, and where Pip walks, a little colour follows.</p><p class="msg">Two more stones are still hidden in the grey lands. Keep exploring.</p><div class="row"><button class="go" data-a="close">Keep exploring</button></div>');
+    PANEL.close=closePanel;
+  }
+}
+function l3Objective(){
+  if(S.pal.in)return null;
+  if(L4.in)return l4Objective();
+  if(S.l3.end===1&&!L3.in)return{text:'The kingdom is bright again. Visit Sable and your friends, or build more rainbow roads.',target:null};
+  if(!L3.in){
+    if(!S.feast)return null;
+    if(!S.l3.door)return{text:'Something grey is creeping up in the distance...',target:null};
+    if(!S.l3.entered)return{text:'A door has appeared in the palace garden. Go and look!',target:[L3.door.x,L3.door.y+1.5,L3.door.z],kind:'bridge'};
+    if(!S.l3.pearl)return{text:'Return to the grey door and help your friends find the Pearl.',target:[L3.door.x,L3.door.y+1.5,L3.door.z],kind:'bridge'};
+    const dt=[L3.door.x,L3.door.y+1.5,L3.door.z];
+    if(!S.l3.moon){
+      if(l3Count()===4&&(S.l3.shade|0)===2&&!l3RideOk()){const b=SKY.all.find(x=>x.done);if(b){const m=skyDeck(b,.5);return{text:'The Moonstone is cold. It wakes for a fast rider. Ride a sky bridge in under 3 seconds (best: '+(l3Fast()<99?l3Fast().toFixed(1)+' s':'none yet')+'). Add boost pads in the track kit.',target:[m.x,m.y+.5,m.z],kind:'bridge'}}
+        const so=skyObjective();if(so)return so}
+      if((S.l3.shade|0)===1&&l3Gems()<1){const c=nearestCrystal();return{text:'Shade is holding Wisp. Collect a crystal at home to give her, then go back through the door.',target:c?c.c:null,kind:'crystal'}}
+      return{text:'The Moon Garden is waking up behind the grey door. Go back in and light the four lanterns.',target:dt,kind:'bridge'}}
+    if(!S.l3.alex)return{text:'The Moonstone is found. Open the World Map at the grey door and go to Dusk Hollow for the Alexandrite.',target:dt,kind:'bridge'};
+    return{text:S.l3.end===2?'Sable is waiting in her castle. Open the World Map at the grey door when you are ready.':'All three stones are found. Open the World Map at the grey door and go to Shade\'s Castle.',target:dt,kind:'bridge'}}
+  const tu=l3Fr('tumble');
+  if(L3.lure===1)return{text:'Tumble is wandering off after a glimmer! Give him a Snow-mint Cookie.',target:[tu.x,tu.y+1.2,tu.z],kind:'friend'};
+  if(L3.lure===2)return{text:'Tumble has gone grey and still. A Snow-mint Cookie will wake him.',target:[tu.x,tu.y+1.2,tu.z],kind:'friend'};
+  if(S.l3.pearl)return l3Obj2();
+  if(L3.gateWant){const a=L3.pearlAt;return{text:'The gate is open. Ask Pip to carry the Pearl.',target:[a.x,a.y,a.z],kind:'crystal'}}
+  const empty=L3.ped.filter(p=>!p.friend).sort((a,b)=>Math.hypot(a.x-P.x,a.z-P.z)-Math.hypot(b.x-P.x,b.z-P.z))[0];
+  if(empty)return{text:'The garden gate needs all four friends. Ask each one to stand on a glowing stone.',target:[empty.x,empty.y+.8,empty.z],kind:'bridge'};
+  return{text:'Wait for your friends to reach their stones.',target:null};
+}
+
+function l3Obj2(){
+  const sh=L3.shade;
+  if(S.l3.moon)return{text:'Two stones found. Go home, open the World Map at the grey door, and choose Dusk Hollow.',target:[L3.back.x,L3.back.y+1.5,L3.back.z],kind:'bridge'};
+  if((S.l3.shade|0)===1&&sh.st>=1){
+    if(l3Gems()<1)return{text:'Shade is holding Wisp. You need a crystal to give her. Go home through the arch and collect one.',target:[L3.back.x,L3.back.y+1.5,L3.back.z],kind:'bridge'};
+    return{text:'Wisp followed Shade! Give Shade a crystal. Sharing may work better than arguing.',target:[sh.x,sh.y+1.4,sh.z],kind:'friend'}}
+  if(l3Count()<4){
+    const un=[0,1,2,3].filter(i=>!l3Lit(i)).sort((a,b)=>Math.hypot(L3.lamps[a].x-P.x,L3.lamps[a].z-P.z)-Math.hypot(L3.lamps[b].x-P.x,L3.lamps[b].z-P.z))[0],l=L3.lamps[un];
+    const t=['Pip\'s lantern is on a high ledge. Use his hop skill to jump up.','Biscuit\'s lantern wants two treats.','Wisp\'s flowers are grey. Hold the Magic button near them to wake them.','Tumble\'s lantern floats high in the air. Fly up to it with his wings.'][un];
+    return{text:t+' ('+l3Count()+' of 4 lit)',target:[l.x,l.y+.8,l.z],kind:'bridge'}}
+  if(!l3RideOk())return{text:'The Moonstone is cold. It wakes for a fast rider. Go home and ride a sky bridge in under 3 seconds. Boost pads help.',target:null};
+  const a=L3.moonAt;return{text:'The Moonstone is warm now. Lift it from the plinth.',target:[a.x,a.y,a.z],kind:'crystal'};
+}
+/* ---------- every frame ---------- */
+function l3Update(dt,playing){
+  if(!L3.built)return;
+  const t=S.t,inR=L3.in,inAny=L3.in||!!L4.in,fin=S.l3.end===1;l4Vis();
+  if(inAny&&P.wing>wingMax())P.wing=wingMax();
+  /* the grey on the horizon creeps in after the Kingdom Feast, then the door appears */
+  if(S.feast&&!S.l3.door&&playing&&!S.pal.in&&!S.modal){S.l3.haze=Math.min(1,S.l3.haze+dt/45);
+    if(S.l3.haze>=1){S.l3.door=1;toast('A door has appeared in the palace garden!',5);flash=.5}}
+  if(!S.l3.door&&S.l3.haze>0)R.haze=S.l3.haze;else R.haze=S.l3.door&&!inAny&&!fin?1:0;
+  const d=L3.door,hl=Math.hypot(d.x,d.z)||1;R.hdir=[d.x/hl,d.z/hl];
+  if(S.l3.door){for(const it of d.items){it.hidden=inAny||fin;if(/portal/.test(it.name))it.alpha=.35+.2*Math.sin(t*2)+.0;}
+    if(!inAny&&!fin&&Math.random()<dt*8)spawn(d.x+rnd(-1,1),d.y+rnd(.2,3),d.z+rnd(-.2,.2),{vy:.4,life:1.4,max:1.4,r:.8,g:.8,b:.95,s:.12})}
+  /* grey amount and fog ease in and out as Chloe passes the door */
+  const gt=inAny&&!fin?1:0;R.grey+=(gt-R.grey)*Math.min(1,dt*2.2);
+  const fb=R.fogBase,fg=[.66,.67,.72];R.fog=[fb[0]+(fg[0]-fb[0])*R.grey,fb[1]+(fg[1]-fb[1])*R.grey,fb[2]+(fg[2]-fb[2])*R.grey];
+  const near=Math.hypot(P.x-G3.x,P.z-G3.z)<180;
+  for(const it of L3.items)it.hidden=!near;
+  if(!inR){R.src[2]=0;L3.pearl.hidden=true;L3.glim.hidden=true;L3.moon.hidden=L3.moon.hidden||!L4.in;L3.shade.on=false;for(const l of L3.lamps)l.glob.hidden=true;if(L4.in)l4Update(dt,playing);return}
+  /* the party follows */
+  if(L3.party){
+    const fr=l3Party();let n=0;
+    for(const f of fr){
+      const ped=L3.ped.find(p=>p.friend===f);
+      if(ped){const d2=l3SetPos(f,ped.x,ped.z,dt,5);ped.ready=d2<.25;if(ped.ready&&!f.pip)f.h+=angDiffS(f.h,0)*Math.min(1,dt*4)}
+      else{const ang=P.h+Math.PI+(n-(fr.length-1)/2)*.75,dist=2.3+(n%2)*.8;l3SetPos(f,P.x+Math.sin(ang)*dist,P.z+Math.cos(ang)*dist,dt,Math.min(6.5,2+Math.hypot(P.x-f.x,P.z-f.z)*1.6))}
+      n++}
+  }
+  /* the loyalty test: a glimmer calls to Tumble */
+  const tu=l3Fr('tumble'),pip=l3Fr('pip');
+  if(L3.lure===0&&!S.l3.pearl&&playing&&P.z<G3.z+12){L3.lure=1;L3.glimAt={x:G3.x-13,z:G3.z+4};
+    toast('A strange glimmer floats nearby. Tumble stares at it...',5)}
+  if(L3.lure===1||L3.lure===2){
+    const g=L3.glimAt,gy=l3H(g.x,g.z)+2.1+Math.sin(t*2)*.2;
+    L3.glim.hidden=false;L3.glim.model=M4.mul(M4.trans(g.x,gy,g.z),M4.scale(.34,.34,.34));L3.glim.nm=M4.nrm(L3.glim.model);L3.glim.nmDirty=false;L3.glim.glow=1+.5*Math.sin(t*5);
+    if(Math.random()<dt*10)spawn(g.x+rnd(-.5,.5),gy+rnd(-.3,.5),g.z+rnd(-.5,.5),{vy:.3,life:1,max:1,r:1,g:.85,b:.4,s:.1});
+    if(L3.lure===1){const d2=l3SetPos(tu,g.x,g.z,dt,1.5);if(d2<1.1){L3.lure=2;tu.it.tint=[.55,.56,.62,1];toast('Tumble has gone grey and still. A Snow-mint Cookie will wake him.',5)}}
+  }
+  /* stage 2: lanterns, Shade, Moonstone */
+  l3Stage2(dt,playing,pip);
+  /* the gate */
+  const all=L3.ped.every(p=>p.friend&&p.ready);
+  if(all&&!L3.gateWant&&!S.l3.pearl){l3Gate(1);burst(L3.gate.x,L3.gate.y+2,L3.gate.z,60,[1,.95,.8],3.5,.3,2);flash=.5;Snd.fanfare&&Snd.fanfare();toast('The gate opens. Something shimmers inside.',5)}
+  L3.gateOpen+=((L3.gateWant?1:0)-L3.gateOpen)*Math.min(1,dt*1.2);
+  {const o=L3.gateOpen*4.1;L3.slab.model=M4.trans(L3.gate.x,L3.gate.y-o,L3.gate.z);L3.slab.nm=M4.nrm(L3.slab.model);L3.slab.nmDirty=false}
+  for(const p of L3.ped){p.ring.glow=(p.friend?1.6:.5+.5*Math.sin(t*2.5+p.x))}
+  /* the pearl, and the colour that follows whoever carries it */
+  if(L3.carry){
+    const pr=L3.pearl;pr.hidden=false;pr.model=M4.mul(M4.trans(pip.x+Math.cos(t*1.6)*.75,pip.y+2.1+Math.sin(t*2.2)*.15,pip.z+Math.sin(t*1.6)*.75),M4.scale(.26,.26,.26));pr.nm=M4.nrm(pr.model);pr.nmDirty=false;pr.glow=.9+.3*Math.sin(t*3);
+    L3.srcR+=(6.5-L3.srcR)*Math.min(1,dt*.8);R.src=[pip.x,pip.z,L3.srcR];
+    if(Math.random()<dt*14)spawn(pip.x+rnd(-L3.srcR,L3.srcR)*.7,pip.y+rnd(.2,1.2),pip.z+rnd(-L3.srcR,L3.srcR)*.7,{vy:.5,life:1.2,max:1.2,r:rnd(.6,1),g:rnd(.6,1),b:rnd(.6,1),s:.09});
+  }else{
+    L3.srcR=0;R.src[2]=0;
+    if(L3.gateWant){const a=L3.pearlAt,pr=L3.pearl;pr.hidden=false;pr.model=M4.mul(M4.trans(a.x,a.y+Math.sin(t*2)*.1,a.z),M4.scale(.26,.26,.26));pr.nm=M4.nrm(pr.model);pr.nmDirty=false;pr.glow=1.2}
+    else L3.pearl.hidden=true}
+}
+
+/* ---------- stage 2 every frame ---------- */
+function l3Stage2(dt,playing,pip){
+  const t=S.t,sh=L3.shade,active=!!S.l3.pearl;
+  S.l3.lit=(S.l3.lit|0)&15;
+  for(let i=0;i<4;i++){const l=L3.lamps[i],lit=l3Lit(i),g=l.glob;
+    g.hidden=!active;l.ring.hidden=!active;
+    g.model=M4.mul(M4.trans(l.x,l.y+Math.sin(t*1.5+i)*.07,l.z),M4.scale(.42,.42,.42));g.nm=M4.nrm(g.model);g.nmDirty=false;
+    if(lit){g.mat.base=[1,.9,.55,1];g.mat.emis=[.9,.7,.25];g.noGrey=true;g.glow=.7+.2*Math.sin(t*3+i)}
+    else{g.mat.base=[.8,.8,.9,1];g.mat.emis=[.1,.1,.15];g.noGrey=false;g.glow=.3}
+    l.ring.glow=lit?1.6:.4+.3*Math.sin(t*2+i)+(i===2?L3.lampT[2]:0)}
+  if(!active){L3.moon.hidden=true;sh.on=false;return}
+  /* Wisp's flowers wake when Chloe channels her horn near them (one crystal's worth of power) */
+  if(!l3Lit(2)){const l=L3.lamps[2],d=Math.hypot(P.x-l.x,P.z-l.z);
+    if(d<4&&P.chan&&S.power>=1&&S.learned&&playing){
+      L3.lampT[2]+=dt*(S.skills.green?1:.6)/3;
+      if(Math.random()<dt*30)spawn(l.x+rnd(-1.6,1.6),l.gy+rnd(.2,1),l.z+rnd(-1.6,1.6),{vy:.8,life:1,max:1,r:rnd(.6,1),g:rnd(.6,1),b:rnd(.6,1),s:.1});
+      if(L3.lampT[2]>=1){S.power-=1;l3Light(2)}}
+    else if(d<4&&!P.chan&&playing&&!S.hint.l3flower){S.hint.l3flower=1;toast('These flowers are grey. Hold the Magic button (E) close to them.',4.5)}
+    else L3.lampT[2]=Math.max(0,L3.lampT[2]-dt*.6)}
+  /* Pip's lantern: stand on the top step. Only the hop reaches it, and the air near the stairs is still. */
+  if(!l3Lit(0)){const l=L3.lamps[0];if(P.grounded&&Math.hypot(P.x-l.x,P.z-l.z)<1.6&&P.y>l.gy-.4)l3Light(0);
+    else if(Math.hypot(P.x-l.x,P.z-l.z)<9&&!S.hint.l3ledge){S.hint.l3ledge=1;toast('Pip\'s lantern is up the steps. The last step is too tall for a plain jump. Jump, then tap again for the hop.',6)}}
+  l3Still(dt);
+  /* Tumble's lantern floats high: only wings reach it */
+  if(!l3Lit(3)&&P.flying){const l=L3.lamps[3];if(Math.hypot(P.x-l.x,P.y+.8-l.y,P.z-l.z)<2.2){
+    if(S.skills.wings)l3Light(3)}}
+  if(!l3Lit(3)&&P.flying&&P.wing<=.1&&!S.hint.l3wing&&Math.hypot(P.x-L3.lamps[3].x,P.z-L3.lamps[3].z)<14){S.hint.l3wing=1;toast('Your wings give out in the grey air. Tumble\'s wing skill lasts longer.',5)}
+  /* the Moonstone */
+  {const m=L3.moon;
+    if(S.l3.moon){const w=l3Fr('wisp');m.hidden=false;m.model=M4.mul(M4.trans(w.x+Math.cos(t*1.4)*.7,w.y+2+Math.sin(t*2)*.15,w.z+Math.sin(t*1.4)*.7),M4.scale(.26,.26,.26));m.glow=.9+.3*Math.sin(t*3);m.mat.emis=[.4,.5,.75]}
+    else if(l3Count()===4){const a=L3.moonAt,warm=l3RideOk()&&(S.l3.shade|0)===2;m.hidden=false;m.model=M4.mul(M4.trans(a.x,a.y+Math.sin(t*2)*.1,a.z),M4.scale(.3,.3,.3));m.glow=warm?1.3:.4;m.mat.emis=warm?[.5,.6,.95]:[.12,.14,.22];m.mat.base=warm?[.85,.92,1,1]:[.55,.6,.72,1]}
+    else m.hidden=true;
+    m.nm=M4.nrm(m.model);m.nmDirty=false}
+  /* while Shade holds Wisp, a grey frost puts out one lit lantern every half minute */
+  if(sh.st===2&&!S.l3.moon&&l3Count()>0&&l3Count()<4){L3.frostT=(L3.frostT||0)+dt;
+    if(L3.frostT>30){L3.frostT=0;const lit=[0,1,2,3].filter(l3Lit),i=lit[(Math.random()*lit.length)|0],l=L3.lamps[i];
+      S.l3.lit=(S.l3.lit|0)&~(1<<i);burst(l.x,l.y,l.z,40,[.7,.7,.8],2.5,.24,1.6);toast('The grey frost put out a lantern! Free Wisp quickly.',5)}}
+  else L3.frostT=0;
+  /* Shade: a grey twin of Chloe */
+  sh.on=true;
+  const g0=sh.st;if((S.l3.shade|0)===2&&sh.st<3)sh.st=3;
+  if(sh.st===0&&!sh.init){sh.init=true;const a=Math.atan2(P.x-G3.x,P.z-G3.z)+Math.PI;sh.x=G3.x+Math.sin(a)*26;sh.z=G3.z+Math.cos(a)*26;sh.h=0}
+  const wisp=l3Fr('wisp'),mv=(tx,tz,sp)=>{const dx=tx-sh.x,dz=tz-sh.z,d=Math.hypot(dx,dz);if(d>.05){const s=Math.min(d,sp*dt);sh.x+=dx/d*s;sh.z+=dz/d*s}return d};
+  if(sh.st===0||sh.st===3){
+    let tx=2*G3.x-P.x,tz=P.z-(sh.st===3?3:7),d=Math.hypot(tx-P.x,tz-P.z);const mind=sh.st===3?9:15;
+    if(d<mind){const ux=(tx-P.x)/(d||1)||1,uz=(tz-P.z)/(d||1);tx=P.x+ux*mind;tz=P.z+uz*mind}
+    const r=Math.hypot(tx-G3.x,tz-G3.z);if(r>34){tx=G3.x+(tx-G3.x)*34/r;tz=G3.z+(tz-G3.z)*34/r}
+    mv(tx,tz,sh.st===3?2.2:3.2);
+    if(sh.st===0&&(S.l3.shade|0)===0&&l3Count()>=1&&playing){S.l3.shade=1;sh.st=1;toast('Shade holds out a grey crystal to Wisp: “Come with me. I will keep you safe.”',6)}}
+  else if(sh.st===1){
+    if(mv(wisp.x,wisp.z,3.6)<3.2){wisp.it.tint=[.55,.56,.62,1];L3.wispHold=true;sh.st=2;toast('Wisp has gone quiet and grey. Give Shade a crystal. Show her that giving feels different from keeping.',6)}}
+  else if(sh.st===2){
+    const st=L3_STAND;mv(G3.x+st.dx,G3.z+st.dz,3);l3SetPos(wisp,G3.x+st.dx+1.4,G3.z+st.dz,dt,2.5)}
+  sh.y=l3H(sh.x,sh.z);
+  const th=Math.atan2(P.x-sh.x,P.z-sh.z);sh.h+=angDiffS(sh.h,th)*Math.min(1,dt*6);
+}
+/* draw Shade: the same model as Chloe, in the grey colour of this land */
+function l3DrawShade(){
+  const sh=L3.shade;if(!L3.in||!sh.on||!catW)return;
+  if(sh.sisterDraw)return;
+  const M=M4.mul(M4.trans(sh.x,sh.y,sh.z),M4.mul(M4.rotY(sh.h-P.h),M4.mul(M4.trans(-P.x,-P.y,-P.z),catModel)));
+  const keep=cat.items.map(it=>[it.model,it.nm,it.noGrey]);
+  for(const it of cat.items){it.model=M4.mul(M,catW[it.node]);it.nm=M4.nrm(it.model);it.noGrey=false}
+  R.shadow(sh.x,sh.y,sh.z,.34,.4);
+  R.draw(cat.items,false);
+  cat.items.forEach((it,i)=>{it.model=keep[i][0];it.nm=keep[i][1];it.noGrey=keep[i][2]});
+}
+
+/* ---------- Level 3, stages 3 and 4: the World Map, Dusk Hollow (Alexandrite) and Shade's Castle ----------
+   Shade is Chloe's twin sister, Sable. In the end Chloe chooses: give up her crystals to bring colour back, or keep them. */
+const G4={x:-430,z:-470,R:36},G5={x:-430,z:-690,R:48};
+const L4={built:false,in:null,itemsH:[],itemsC:[],party:false,hold:false,
+  tb:{x:G4.x,z:G4.z-6},plates:[],alex:null,backH:null,backC:null,gate:null,slab:null,blk:null,gateOpen:0,
+  twin:{x:0,z:0,y:0,h:0,on:false,sister:false,gone:false},home:null,lines:0,story:false};
+const SABLE={coat:{A:[.07,.06,.17],B:[.30,.16,.62],mix:.5,rb:.16,cream:0,under:[.16,.12,.3]},wing:[.09,.08,.13],eye:[1.05,.3,1.55]};
+const l4H=(G,x,z)=>{const e=Math.hypot(x-G.x,z-G.z)/G.R;let y=(fbm(x*.045,z*.045)-.5)*(G===G5?.5:1.2);y-=sstep(.74,1,e)*9;return y};
+const l4Floor=(x,z)=>{for(const G of[G4,G5])if(Math.hypot(x-G.x,z-G.z)<74)return -20+(fbm(x*.04,z*.04)-.5)*3;return null};
+const l4Dist=(x,z,G)=>Math.hypot(x-G.x,z-G.z);
+
+/* ---------- the same model as Chloe, drawn somewhere else: grey for Shade, dark indigo for Sable ---------- */
+function clApplySister(items){
+  const c=SABLE.coat,st=clById(CL_STYLE,CSEL.look.style),mL=clById(CL_LEN,CSEL.look.mane).v,tL=clById(CL_LEN,CSEL.look.tail).v,fL=clById(CL_FLUFF,CSEL.look.fluff).v;
+  const set=(lk,len,styled)=>{lk.A=c.A;lk.B=c.B;lk.mix=c.mix;lk.rb=c.rb;lk.cream=c.cream;lk.len=len;lk.wave=styled?st.wave:0;lk.freq=styled?st.freq:6;lk.puff=styled?st.puff:0};
+  for(const it of items){
+    if(it.look){const g=it.grp;if(g==='mane')set(it.look,mL,true);else if(g==='tail')set(it.look,tL,true);else if(g==='body')set(it.look,fL,false);else set(it.look,1,false)}
+    const nm=it.name||'';
+    if(it.mode===2)it.tint=[SABLE.wing[0],SABLE.wing[1],SABLE.wing[2],1];
+    else if(/^iris$/.test(nm))it.tint=[SABLE.eye[0],SABLE.eye[1],SABLE.eye[2],1];
+    else if(it.mode===4&&/^(ribcage|sternum|abdomen|pelvis|elbow|fore_lower|fore_upper|hock|foot|knee|shin|thigh|skull|ear_outer)$/.test(nm)){const u=c.under;it.tint=[u[0],u[1],u[2],2]}
+  }
+}
+function l4Twin(x,y,z,h,sister){
+  if(!catW)return;
+  const M=M4.mul(M4.trans(x,y,z),M4.mul(M4.rotY(h-P.h),M4.mul(M4.trans(-P.x,-P.y,-P.z),catModel)));
+  const keep=cat.items.map(it=>[it.model,it.nm,it.noGrey]);
+  for(const it of cat.items){it.model=M4.mul(M,catW[it.node]);it.nm=M4.nrm(it.model);it.noGrey=!!sister}
+  if(sister)clApplySister(cat.items);
+  R.shadow(x,y,z,.34,.4);
+  R.draw(cat.items,false);
+  cat.items.forEach((it,i)=>{it.model=keep[i][0];it.nm=keep[i][1];it.noGrey=keep[i][2]});
+  if(sister)clApply(cat.items);
+}
+/* called every frame after Chloe is drawn: Shade/Sable in the hollow, the castle, and the palace garden */
+function l4Draw(){
+  const t=L4.twin;
+  if(L4.in&&t.on&&!t.gone)l4Twin(t.x,t.y,t.z,t.h,t.sister);
+  else if(!L3.in&&!L4.in&&S.l3.end===1&&L4.home&&!S.pal.in){const o=L4.home;l4Twin(o.x,o.y,o.z,o.h,true)}
+}
+
+/* ---------- build ---------- */
+function l4Build(gl){
+  if(L4.built)return;L4.built=true;
+  const rnd=mulberry(4242),R_=(a,b)=>a+rnd()*(b-a);
+  const reg=(it,list,walk)=>{it.nm=M4.nrm(it.model);it.nmDirty=false;world.items.push(it);if(walk)ground.add(it,walk);list.push(it);return it};
+  const island=(G,list,nm)=>{
+    const t=terrain(gl,{x0:G.x-G.R-4,x1:G.x+G.R+4,z0:G.z-G.R-4,z1:G.z+G.R+4,step:1.3,h:(x,z)=>l4H(G,x,z),inside:(x,z)=>Math.hypot(x-G.x,z-G.z)<G.R*1.04,
+      col:(x,z,y,ny)=>{const n=fbm(x*.11,z*.11),edge=sstep(-1.5,-5,y);return cmix(cmix([.62,.86,.6],[.86,.72,.92],n),[.55,.5,.7],edge+(1-ny)*.8)}});
+    t.name=nm;reg(t,list,'grey');
+    const f=terrain(gl,{x0:G.x-76,x1:G.x+76,z0:G.z-76,z1:G.z+76,step:6,h:(x,z)=>l4Floor(x,z)??-26,inside:(x,z)=>l4Floor(x,z)!=null,col:()=>[.9,.88,.98]});
+    f.name=nm+' mist';f.pos=f.idx=null;reg(f,list,null)};
+  const decor=(G,list,keepOut,nT,nF,nC)=>{const B=new Batch(),B2=new Batch(),r2=mulberry(G.z|0);
+    const ok=(x,z)=>{const e=Math.hypot(x-G.x,z-G.z)/G.R;return e<.8&&!keepOut(x-G.x,z-G.z)};
+    for(let i=0,n=0;n<nF&&i<900;i++){const x=G.x+(r2()*2-1)*G.R,z=G.z+(r2()*2-1)*G.R;if(!ok(x,z))continue;n++;const y=l4H(G,x,z),c=[[1,.5,.65],[1,.82,.35],[.55,.7,1],[.85,.55,1]][i%4];
+      cone(B2.get(),x,y,z,.05,.45,[.45,.8,.45],5);blob(B2,x,y+.5,z,.17,i,.8,c,[c[0]*.8,c[1]*.8,c[2]*.8],.12,8,6)}
+    for(let i=0,n=0;n<nC&&i<500;i++){const x=G.x+(r2()*2-1)*G.R,z=G.z+(r2()*2-1)*G.R;if(!ok(x,z))continue;n++;const y=l4H(G,x,z),c=[[.55,.9,1],[1,.6,.9],[1,.85,.4],[.7,.6,1]][i%4];
+      for(let j=0;j<4;j++)cone(B.get(),x+(j-1.5)*.18,y-.05,z+(j%2)*.2,.14+.05*(j%2),.9+r2()*1.1,c,6)}
+    for(let i=0,n=0;n<nT&&i<500;i++){const x=G.x+(r2()*2-1)*G.R,z=G.z+(r2()*2-1)*G.R;if(!ok(x,z))continue;n++;const y=l4H(G,x,z),s=.8+r2()*.7;
+      cylM(B,x,y-.1,z,.22*s,2.4*s,[.62,.42,.34],7,.15*s);blob(B,x,y+2.7*s,z,1.3*s,i,.85,[.5,.85,.5],[.9,.55,.75],.2,10,7)}
+    for(const it of batchItems(gl,B,{name:'decor'}).concat(batchItems(gl,B2,{name:'flowers'})))reg(it,list,null)};
+  const mk=(name,col,em)=>({name,vao:SOC.sph.vao,count:SOC.sph.count,mat:{base:col,emis:em,metal:0,name:''},model:M4.id(),skin:false,hidden:true,glow:1,alpha:1,mode:0,noGrey:true});
+  const blk=(x0,x1,z0,z1,y)=>{const b={x0,x1,z0,z1,y0:y-30,y1:y+90,round:false,cx:(x0+x1)/2,cz:(z0+z1)/2,r:Math.max(x1-x0,z1-z0)/2};blockers.push(b);return b};
+
+  /* ===== Dusk Hollow ===== */
+  island(G4,L4.itemsH,'dusk hollow');
+  decor(G4,L4.itemsH,(dx,dz)=>Math.abs(dx)<9&&dz>-12&&dz<-1||Math.abs(dx)<4.5&&dz>-2&&dz<30,8,40,9);
+  {const tb=L4.tb,y=l4H(G4,tb.x,tb.z),B=new Batch(),wood=[.62,.45,.38];
+   boxM(B,tb.x,y-.1,tb.z,10.4,1.05,2.2,wood);
+   for(const sx of[-1,1])boxM(B,tb.x+sx*6.3,y-.1,tb.z,1.3,.5,1.3,[.7,.58,.5]);                 /* two benches' ends: seats at each end */
+   for(const it of batchItems(gl,B,{name:'dusk table',keep:true}))reg(it,L4.itemsH,'grey');
+   blk(tb.x-5.2,tb.x+5.2,tb.z-1.1,tb.z+1.1,y);
+   const hH=(x,z)=>l4H(G4,x,z),sB=new Batch(),stp=l3Stairs(sB,hH,G4.x-20,G4.z-2),pB2=new Batch(),pch=l3Perch(pB2,hH,G4.x+15,G4.z-2);
+   L3_STILL.push({x:stp.cx,z:stp.z,r:10,rg:'h'});
+   for(const it of batchItems(gl,sB,{name:'hollow steps',keep:true}))reg(it,L4.itemsH,'grey');
+   for(const it of batchItems(gl,pB2,{name:'hollow perch',keep:true}))reg(it,L4.itemsH,'grey');
+   const spots=[{x:tb.x,y:y+1.0,z:tb.z},{x:stp.x,y:stp.top,z:stp.z},{x:pch.x,y:pch.top,z:pch.z}];
+   for(let i=0;i<3;i++){const sp=spots[i],pB=new Batch();cylM(pB,sp.x,sp.y,sp.z,.75,.12,[.9,.88,.95],14);
+     const plate=batchItems(gl,pB,{name:'plate'})[0];reg(plate,L4.itemsH,null);
+     const rB=new Batch();ringM(rB,sp.x,sp.y+.14,sp.z,.55,.8,[1,.95,.7]);const ring=batchItems(gl,rB,{name:'plate glow',emis:[.5,.45,.3]})[0];ring.noGrey=true;reg(ring,L4.itemsH,null);
+     const food=mk('food',[1,.8,.5,1],[.5,.35,.1]);food.glow=.6;SOC.draw.push(food);
+     L4.plates.push({x:sp.x,y:sp.y+.2,z:sp.z,ring,food})}
+   L4.alex=mk('alexandrite',[.3,.8,.7,1],[.25,.1,.5]);SOC.draw.push(L4.alex);L4.alexAt={x:tb.x,y:y+1.9,z:tb.z}}
+  {const x=G4.x,z=G4.z+28,y=l4H(G4,x,z);L4.backH={x,y,z};l3Arch(gl,x,y,z,0,(it,g_,r_)=>reg(it,L4.itemsH,null),'hollow return door')}
+
+  /* ===== Shade's Castle ===== */
+  island(G5,L4.itemsC,'shade castle');
+  decor(G5,L4.itemsC,(dx,dz)=>Math.abs(dx)<18&&dz>-30&&dz<8||Math.abs(dx)<5&&dz>-2&&dz<40,6,45,10);
+  {const wall=[.34,.3,.48],dark=[.28,.25,.4],gz=G5.z+4,bz=G5.z-26,gy=l4H(G5,G5.x,gz),B=new Batch();
+   const H=11,T=1.6;
+   boxM(B,G5.x-10.5,gy-1,gz,15,H,T,wall);boxM(B,G5.x+10.5,gy-1,gz,15,H,T,wall);            /* front wall, either side of the gate */
+   boxM(B,G5.x-18,gy-1,(gz+bz)/2,T,H,gz-bz,wall);boxM(B,G5.x+18,gy-1,(gz+bz)/2,T,H,gz-bz,wall);boxM(B,G5.x,gy-1,bz,36,H,T,wall);
+   boxM(B,G5.x-3.4,gy-1,gz,1.6,H+4,2,dark);boxM(B,G5.x+3.4,gy-1,gz,1.6,H+4,2,dark);boxM(B,G5.x,gy+H+1.4,gz,8.4,1.2,2,dark);   /* gate pillars and lintel */
+   for(const[tx,tz]of[[-18,gz],[18,gz],[-18,bz],[18,bz]]){cylM(B,G5.x+tx,gy-1,tz,2.6,H+7,dark,10,2.3);cone(B.get(),G5.x+tx,gy+H+6,tz,3.2,5.5,[.26,.2,.42],10)}
+   for(let i=-8;i<=8;i+=2){boxM(B,G5.x+i*1.05,gy+H-1,gz+.2,1.1,1.1,T+.2,dark)}                  /* a row of battlements */
+   boxM(B,G5.x,gy-.1,G5.z-20,9,.5,4.2,[.42,.36,.55]);boxM(B,G5.x,gy+.35,G5.z-22,6,.5,2.6,[.46,.4,.6]);          /* the dais */
+   boxM(B,G5.x,gy+.8,G5.z-23.4,2.2,3.2,.7,[.3,.24,.44]);boxM(B,G5.x,gy+.8,G5.z-22.6,1.6,1.1,1.2,[.36,.3,.5]);     /* the throne */
+   for(const it of batchItems(gl,B,{name:'castle',keep:true}))reg(it,L4.itemsC,null);
+   /* walls: block walking and flying */
+   blk(G5.x-95,G5.x-3.6,gz-.9,gz+.9,gy);blk(G5.x+3.6,G5.x+95,gz-.9,gz+.9,gy);
+   blk(G5.x-18.9,G5.x-17.1,bz,gz,gy);blk(G5.x+17.1,G5.x+18.9,bz,gz,gy);blk(G5.x-18.9,G5.x+18.9,bz-.9,bz+.9,gy);
+   L4.gate={x:G5.x,z:gz,y:gy};
+   {const SB=new Batch();boxM(SB,0,0,0,5.8,H,1.2,[.3,.27,.44]);const it=batchItems(gl,SB,{name:'castle door',emis:[.03,.02,.06]})[0];L4.slab=it;reg(it,L4.itemsC,null);
+    L4.blk=blk(G5.x-3.0,G5.x+3.0,gz-.9,gz+.9,gy)}
+   /* three stone stands in front of the gate: one on the ground, one up the steps (hop), one on a high perch (wings) */
+   {const hC=(x,z)=>l4H(G5,x,z),sB=new Batch(),stp=l3Stairs(sB,hC,G5.x-21,G5.z+14),pB2=new Batch(),pch=l3Perch(pB2,hC,G5.x+15,G5.z+14);
+    L3_STILL.push({x:stp.cx,z:stp.z,r:10,rg:'c'});
+    for(const it of batchItems(gl,sB,{name:'castle steps',keep:true}))reg(it,L4.itemsC,'grey');
+    for(const it of batchItems(gl,pB2,{name:'castle perch',keep:true}))reg(it,L4.itemsC,'grey');
+    const base=[{x:G5.x,z:G5.z+14,y:l4H(G5,G5.x,G5.z+14)},{x:stp.x,z:stp.z,y:stp.top},{x:pch.x,z:pch.z,y:pch.top}];
+    L4.stands=base.map(o=>{const sB2=new Batch();cylM(sB2,o.x,o.y-.05,o.z,.6,1.0,[.7,.66,.82],12,.45);reg(batchItems(gl,sB2,{name:'stone stand',keep:false})[0],L4.itemsC,null);return{x:o.x,y:o.y+1.5,z:o.z,gy:o.y}})}
+   const SM=['pearl','moonstone','alexandrite'];L4.stones=SM.map((n,i)=>{const s=mk(n,[[.97,.95,1,1],[.82,.9,1,1],[.3,.8,.7,1]][i],[[.55,.55,.62],[.4,.5,.75],[.25,.1,.5]][i]);SOC.draw.push(s);return s});
+   const x=G5.x,z=G5.z+42,y=l4H(G5,x,z);L4.backC={x,y,z};l3Arch(gl,x,y,z,0,(it,g_,r_)=>reg(it,L4.itemsC,null),'castle return door');
+   L4.throne={x:G5.x,z:G5.z-16.5,y:l4H(G5,G5.x,G5.z-16.5)+.4}}
+  /* floors under both islands */
+  const cf=ground.floorFn;ground.floorFn=(x,z)=>{const y=cf?cf(x,z):null;return y!=null?y:l4Floor(x,z)};
+  /* Sable's home in the palace garden, a few steps from the door */
+  if(L3.door){const x=L3.door.x-3.2,z=L3.door.z+1.4,q=ground.query(x,z,40);L4.home={x,z,y:q?q.y:L3.door.y,h:Math.PI*.8}}
+}
+
+/* ---------- the world map ---------- */
+function l4MapHTML(travel){
+  const L=S.l3,moon=!!L.moon,alex=!!L.alex,end=L.end|0;
+  const card=(id,name,sub,state,btn)=>'<div class="ak'+(state==='open'||state==='done'?' got':'')+'"><div class="gemI" style="--g:'+(state==='done'?'#8fe0a8':state==='open'?'#ffd36e':'#cfc3e8')+'"></div><div class="at"><b>'+(state==='locked'?'???':name)+'</b><span class="cnt">'+sub+'</span>'+
+    (travel&&btn&&state!=='locked'?'<div class="row"><button class="go" data-a="mapgo" data-v="'+id+'">Go to '+name+'</button></div>':'')+'</div></div>';
+  let h='<h1>World map</h1><div class="ch">'+(travel?'Where do you want to go?':'The places you have found')+'</div><div class="list">';
+  h+=card('home','The Cloud Kingdom','Home. The palace, your friends and the sky bridges.','done',false);
+  h+=card('sky','The Sky Archipelago',skyDoneCount()+' of '+SKY_I.length+' islands joined by rainbow bridges.',skyDoneCount()?'done':'open',false);
+  h+=card('reach','The Grey Reach','Garden Gate (Pearl '+(L.pearl?'found':'not yet')+') and Moon Garden (Moonstone '+(moon?'found':'not yet')+').',moon?'done':'open',true);
+  h+=card('hollow','Dusk Hollow',moon?'Alexandrite '+(alex?'found':'not yet')+'. Biscuit\'s table.':'Opens after the Moonstone.',alex?'done':moon?'open':'locked',true);
+  h+=card('castle','Shade\'s Castle',alex?(end===1?'The story is complete.':end===2?'A choice is still waiting.':'The end of the grey. Bring your friends.'):'Opens after the Alexandrite.',end===1?'done':alex?'open':'locked',end!==1);
+  h+='</div>';
+  if(travel)h+='<div class="row"><button class="go alt" data-a="close">Stay home</button></div>';
+  return h;
+}
+function l4MapPanel(){
+  openPanel(l4MapHTML(true));
+  PANEL.close=closePanel;
+  PANEL.mapgo=id=>{closePanel();if(id==='reach')l3Enter();else if(id==='hollow'&&S.l3.moon)l4Enter('hollow');else if(id==='castle'&&S.l3.alex)l4Enter('castle')};
+}
+
+/* ---------- going in and out ---------- */
+function l4Enter(id){
+  L3.in=false;L4.in=id;allowedZones.grey=true;L4.party=true;L4.story=false;
+  burst(P.x,P.y+1,P.z,40,[.85,.85,1],3,.25,1.5);flash=1;Snd.fanfare&&Snd.fanfare();
+  const G=id==='hollow'?G4:G5,bk=id==='hollow'?L4.backH:L4.backC;
+  P.x=bk.x;P.z=bk.z-8;P.y=l4H(G,P.x,P.z)+.05;P.vx=P.vz=P.vy=0;P.grounded=true;P.flying=false;P.zone='grey';P.h=Math.PI;P.lastSafe={x:P.x,y:P.y,z:P.z,zone:'grey'};CAM.yaw=0;
+  for(const f of SOC.friends){f.x=P.x+rnd(-1.5,1.5);f.z=P.z-rnd(1,2.5);f.y=P.y;f.it&&(f.it.tint=null);if(f.pip){friend.x=f.x;friend.z=f.z;friend.y=f.y}}
+  if(S.learned&&S.power<2)S.power=2;
+  const t=L4.twin;t.gone=false;
+  if(id==='hollow'){
+    L4.hold=!S.l3.share;const bi=l3Fr('biscuit'),tb=L4.tb;t.on=true;t.sister=false;t.x=tb.x+6.4;t.z=tb.z;t.h=-Math.PI/2;
+    if(L4.hold){bi.x=tb.x-6.4;bi.z=tb.z;bi.it.tint=[.55,.56,.62,1]}
+    toast('A dim hollow, and a long table. Biscuit is sitting there with someone who looks like Chloe.',6)}
+  else{
+    t.on=true;t.sister=!!S.l3.sable;t.x=L4.throne.x;t.z=L4.throne.z;t.h=0;L4.hold=false;
+    l4Gate(S.l3.gate2?1:0,true);toast('A castle made of dark stone. Everything here is quiet.',5)}
+}
+function l4Gate(open,instant){
+  if(instant)L4.gateOpen=open;
+  if(open&&L4.blk){const i=blockers.indexOf(L4.blk);if(i>=0)blockers.splice(i,1)}else if(!open&&L4.blk&&!blockers.includes(L4.blk))blockers.push(L4.blk);
+}
+function l4Cands(cand){
+  if(!L3.in&&!L4.in&&S.l3.end===1&&L4.home&&!S.pal.in)cand('l4sable',null,L4.home.x,L4.home.y,L4.home.z,2.6,'Talk to Sable');
+  if(!L4.in)return;
+  const bk=L4.in==='hollow'?L4.backH:L4.backC;cand('l3back',null,bk.x,bk.y,bk.z,2.4,'Go back home');
+  if(L4.in==='hollow'){
+    if(!S.l3.share){
+      for(let i=0;i<3;i++)if(!(((S.l3.plates|0)>>i)&1)){const p=L4.plates[i];cand('l4plate',i,p.x,p.y-.4,p.z+(i===0?1.4:0),2.2,'Set a place (uses 1 treat)')}
+      if((S.l3.plates|0)===7)cand('l4sit',null,L4.twin.x,0,L4.twin.z,3.2,'Sit down with Shade')}
+    else if(!S.l3.alex){const a=L4.alexAt;cand('l4alex',null,a.x,a.y-1.2,a.z+1.4,2.6,'Lift the Alexandrite')}
+  }else{
+    if(!S.l3.gate2){const NM=['Pearl','Moonstone','Alexandrite'];for(let i=0;i<3;i++)if(!(((S.l3.stand|0)>>i)&1)){const o=L4.stands[i];cand('l4stand',i,o.x,o.gy+.6,o.z,2.2,'Place the '+NM[i])}}
+    else if(!L4.twin.gone&&(S.l3.sable||Math.abs(P.x-L4.throne.x)<1.5))cand('l4talk',null,L4.twin.x,L4.twin.y,L4.twin.z,3.6,S.l3.sable?'Speak with Sable':'Speak with Shade')}
+}
+
+/* ---------- things the player does ---------- */
+function l4Say(steps,done){
+  const go=i=>{const s=steps[i];if(s.on)s.on();
+    openPanel('<h1>'+s.who+'</h1><p>'+s.t+'</p><div class="row"><button class="go" data-a="snext">'+(i<steps.length-1?'Next':'Continue')+'</button></div>');
+    PANEL.snext=()=>{if(i<steps.length-1)go(i+1);else{closePanel();done&&done()}};PANEL.close=PANEL.snext};
+  go(0);
+}
+function l4Interact(a){
+  const t=L4.twin;
+  if(a.type==='l4plate'){
+    const i=a.ref,used=(Array.isArray(S.l3.pk)?S.l3.pk:[]).map(String),ks=Object.keys(S.treats).filter(k=>S.treats[k]>0&&!used.includes(k));
+    if(!ks.length){const have=Object.keys(S.treats).filter(k=>S.treats[k]>0).length;
+      toast(have?'Shade has already tasted that. Each plate needs a different treat. Bake another kind at the palace oven.':'The plate is empty. You need a treat. Each plate needs a different kind.',5.5);return}
+    const k=ks[0];S.treats[k]--;S.l3.pk=used.concat([k]);S.l3.plates=(S.l3.plates|0)|(1<<i);L4.plates[i].food.hidden=false;
+    burst(L4.plates[i].x,L4.plates[i].y+.4,L4.plates[i].z,25,[1,.9,.6],2,.2,1.2);Snd.chime&&Snd.chime(3);
+    const nm=(typeof REC_BY_ID!=='undefined'&&REC_BY_ID[k])?REC_BY_ID[k].name:k;
+    if((S.l3.plates|0)===7)toast(nm+' is set. Three places, three different treats. Shade is watching. Walk, do not run, and sit with her.',6);
+    else toast(nm+' is set. '+(3-[0,1,2].filter(q=>((S.l3.plates|0)>>q)&1).length)+' more to go, each a different treat.',4);
+    return}
+  if(a.type==='l4stand'){
+    const i=a.ref,NM=['Pearl','Moonstone','Alexandrite'];S.l3.stand=(S.l3.stand|0)|(1<<i);
+    const o=L4.stands[i];burst(o.x,o.y,o.z,40,[.9,.9,1],3,.26,1.6);Snd.chime&&Snd.chime(4);
+    if((S.l3.stand|0)===7){S.l3.gate2=1;l4Gate(1);burst(L4.gate.x,L4.gate.y+3,L4.gate.z,70,[.9,.9,1],4,.3,2);flash=.5;Snd.fanfare&&Snd.fanfare();saveGame();toast('All three stones are in place. The castle door opens.',6)}
+    else toast('The '+NM[i]+' is in place. '+(3-[0,1,2].filter(q=>((S.l3.stand|0)>>q)&1).length)+' more.',4);
+    return}
+  if(a.type==='l4sit'){
+    l4Say([
+      {who:'Shade',t:'“I have never had a table with plates on it. Only a table with things on it. Things I took.”'},
+      {who:'Biscuit',t:'“Come on, sit. Nobody eats alone while I am around. That is a house rule.”'},
+      {who:'Shade',t:'“...It smells good. Here. This is yours, and it was not mine to keep.”',on:()=>{S.l3.share=1;L4.hold=false;l3Fr('biscuit').it.tint=null;L4.alex.hidden=false;burst(L4.alexAt.x,L4.alexAt.y,L4.alexAt.z,50,[.6,1,.9],3,.28,2);flash=.4;Snd.chime&&Snd.chime(4);saveGame()}}],
+      ()=>{toast('The Alexandrite is on the table. Lift it.',4)});
+    return}
+  if(a.type==='l4alex'){
+    S.l3.alex=1;burst(L4.alexAt.x,L4.alexAt.y,L4.alexAt.z,60,[.6,1,.9],3,.3,2);flash=.6;Snd.fanfare&&Snd.fanfare();saveGame();
+    openPanel('<h1>The Alexandrite</h1><div class="ch">Stage 3 complete</div><p>Biscuit carries the third stone now. It shows green in the lamp light and purple in the dark.</p><p>Shade sat at a table with friends and gave something up for the first time. Now there is only one place left to go: her castle.</p><p class="msg">Go home and open the World Map at the grey door. The castle is on it now.</p><div class="row"><button class="go" data-a="close">Keep exploring</button></div>');
+    PANEL.close=closePanel;return}
+  if(a.type==='l4talk'){l4Meet();return}
+  if(a.type==='l4sable'){
+    const ls=['“The palace garden smells like bread. I could get used to that.”','“I still look in the mirror sometimes. Then I remember I have a sister.”','“The grey is gone. I thought I would feel empty. I feel light.”','“Teach me how to bake? I only know how to hold things tight.”'];
+    L4.lines=(L4.lines+1)%ls.length;toast('Sable: '+ls[L4.lines],5);return}
+}
+/* the last meeting */
+function l4Meet(){
+  const t=L4.twin;
+  const choice=()=>{
+    openPanel('<h1>The choice</h1><p>Chloe has the Pearl, the Moonstone and the Alexandrite beside her, and a pouch of crystals. Sable is waiting.</p><p>If Chloe gives up her crystals, the colour will come back to every land. If she keeps them, she keeps all she has earned, and Sable leaves.</p><div class="row"><button class="go" data-a="give">Give up the crystals</button><button class="go alt" data-a="keep">Keep the crystals</button></div>');
+    PANEL.give=()=>{closePanel();l4Give()};PANEL.keep=()=>{closePanel();l4Keep()};PANEL.close=()=>{closePanel()}};
+  if(S.l3.sable){l4Say([{who:'Sable',t:'“You came back. I was hoping you would. Have you decided?”'}],choice);return}
+  l4Say([
+    {who:'Shade',t:'“You came all the way here. Nobody ever does.”'},
+    {who:'Shade',t:'“Look at me properly. The same ears. The same horn. The same wings. I wanted you to see that before I said anything else.”',on:()=>{}},
+    {who:'Sable',t:'“My name is Sable. We are sisters. When we were small, the rainbow chose you. It left me the dark.”',on:()=>{S.l3.sable=1;t.sister=true;burst(t.x,t.y+1,t.z,80,[.5,.3,1],4,.3,2.5);flash=.9;Snd.fanfare&&Snd.fanfare()}},
+    {who:'Sable',t:'“So I collected every crystal I could find, so that nothing could ever leave me again. Each one I took made the land a little greyer, and my castle a little quieter.”'},
+    {who:'Sable',t:'“I thought owning things would feel like having people. It only felt like being alone.”'},
+    {who:'Sable',t:'“You hold three stones and a pouch of crystals. Give them up and the colour comes back. Or keep them. They are yours. You earned them. I will not take them from you.”'}],
+    choice);
+}
+function l4Give(){
+  S.l3.end=1;S.gems={};L4.twin.sister=true;
+  for(let i=0;i<60;i++)setTimeout(()=>burst(P.x+rnd(-4,4),P.y+rnd(.5,3),P.z+rnd(-4,4),6,null,3,.3,2),i*50);
+  flash=1;Snd.fanfare&&Snd.fanfare();saveGame();
+  setTimeout(()=>{
+    openPanel('<h1>The colour comes back</h1><p>Chloe opens her pouch. The crystals rise and spread out across the grey, and the Pearl, the Moonstone and the Alexandrite glow with all their light. The castle turns indigo and gold. The sky goes bright.</p><p>Sable looks at her own paws. “I did not think you would do it,” she whispers. Then she takes Chloe\'s paw, and the two sisters walk out into the light, side by side.</p><p>Sable lives in the palace garden now. The grey door is gone. The kingdom is bright again.</p><p class="msg">The end. There are still rainbow roads to build, friends to feed and crystals to find.</p><div class="row"><button class="go" data-a="close">Go home</button></div>');
+    PANEL.close=()=>{closePanel();l3Leave()}},2200);
+}
+function l4Keep(){
+  S.l3.end=2;L4.twin.gone=true;burst(L4.twin.x,L4.twin.y+1,L4.twin.z,70,[.5,.3,.9],3,.28,2);flash=.6;saveGame();
+  openPanel('<h1>Sable turns away</h1><p>“I understand,” Sable says quietly. “They are yours.” She spreads her black wings and the dark carries her out of the hall.</p><p>The castle is empty. The grey is still out there, and so is Sable.</p><p class="msg">The grey door is still open. You can come back and choose again whenever you are ready.</p><div class="row"><button class="go" data-a="close">Leave the castle</button></div>');
+  PANEL.close=()=>{closePanel();l3Leave()};
+}
+
+/* ---------- objective ---------- */
+function l4Objective(){
+  if(L4.in==='hollow'){
+    if(!S.l3.share){
+      if(((S.l3.plates|0)&7)!==7){const i=[0,1,2].find(q=>!(((S.l3.plates|0)>>q)&1)),p=L4.plates[i],kinds=Object.keys(S.treats).filter(k=>S.treats[k]>0).length,
+        hint=['on the table','at the top of the steps (use Pip\'s hop)','on the high perch (use Tumble\'s wings)'][i];
+        return{text:'Biscuit is stuck with Shade. Set three places, each with a different treat: one '+hint+'. '+[0,1,2].filter(q=>((S.l3.plates|0)>>q)&1).length+' of 3 done. You carry '+kinds+' kind'+(kinds===1?'':'s')+' of treat.',target:[p.x,p.y+.8,p.z],kind:'bridge'}}
+      return{text:'Sit down with Shade. Walk slowly: she bolts if you run.',target:[L4.twin.x,L4.twin.y+1.4,L4.twin.z],kind:'friend'}}
+    if(!S.l3.alex){const a=L4.alexAt;return{text:'Lift the Alexandrite from the table.',target:[a.x,a.y,a.z],kind:'crystal'}}
+    return{text:'Three stones are found. Go home and choose Shade\'s Castle on the World Map.',target:[L4.backH.x,L4.backH.y+1.5,L4.backH.z],kind:'bridge'}}
+  if(!S.l3.gate2){const m=S.l3.stand|0,i=[0,1,2].find(q=>!((m>>q)&1)),o=L4.stands[i];return{text:'Place the three stones on their stands ('+[0,1,2].filter(q=>(m>>q)&1).length+' of 3). One stand is up the steps (Pip\'s hop). One is on a high perch (Tumble\'s wings).',target:[o.x,o.gy+1,o.z],kind:'bridge'}}
+  if(S.l3.end===1)return{text:'The grey is gone. Go home.',target:[L4.backC.x,L4.backC.y+1.5,L4.backC.z],kind:'bridge'};
+  return{text:S.l3.sable?'Speak with Sable at the throne.':'Go inside. Shade\'s shadow copies every step you take. Walk straight down the middle to reach her.',target:[L4.throne.x,L4.throne.y+1.6,L4.throne.z],kind:'friend'};
+}
+
+/* ---------- every frame, inside the hollow or the castle ---------- */
+function l4Vis(){
+  const nH=Math.hypot(P.x-G4.x,P.z-G4.z)<190,nC=Math.hypot(P.x-G5.x,P.z-G5.z)<190;
+  for(const it of L4.itemsH)it.hidden=!nH;for(const it of L4.itemsC)it.hidden=!nC;
+  if(!L4.in){for(const p of L4.plates)p.food.hidden=true;if(L4.alex)L4.alex.hidden=true;if(L4.stones)for(const s of L4.stones)s.hidden=true}
+}
+function l4Update(dt,playing){
+  const t=S.t,id=L4.in,G=id==='hollow'?G4:G5,tw=L4.twin;
+  /* the party follows, except Biscuit while he is stuck at the table */
+  const fr=SOC.friends.filter(f=>!(L4.hold&&f.def.id==='biscuit'));let n=0;
+  for(const f of fr){const ang=P.h+Math.PI+(n-(fr.length-1)/2)*.75,dist=2.3+(n%2)*.8;
+    if(id==='castle'&&S.l3.gate2&&!S.l3.end)l3SetPos(f,Math.sin(ang)*3+tw.x*.0+P.x,P.z+Math.cos(ang)*dist,dt,Math.min(6.5,2+Math.hypot(P.x-f.x,P.z-f.z)*1.6));
+    else l3SetPos(f,P.x+Math.sin(ang)*dist,P.z+Math.cos(ang)*dist,dt,Math.min(6.5,2+Math.hypot(P.x-f.x,P.z-f.z)*1.6));n++}
+  if(L4.hold){const bi=l3Fr('biscuit');l3SetPos(bi,L4.tb.x-6.4,L4.tb.z,dt,3)}
+  /* carried stones and the colour that follows Pip */
+  const pip=l3Fr('pip'),wisp=l3Fr('wisp'),bis=l3Fr('biscuit'),orb=(s,f,ph,on)=>{if(!on){s.hidden=true;return}s.hidden=false;s.model=M4.mul(M4.trans(f.x+Math.cos(t*1.6+ph)*.75,f.y+2.1+Math.sin(t*2.2+ph)*.15,f.z+Math.sin(t*1.6+ph)*.75),M4.scale(.26,.26,.26));s.nm=M4.nrm(s.model);s.nmDirty=false;s.glow=.9+.3*Math.sin(t*3+ph)};
+  if(id==='castle'){const st=L4.stones,m=S.l3.stand|0,fr3=[pip,wisp,bis];
+    for(let i=0;i<3;i++){if((m>>i)&1){const o=L4.stands[i],s_=st[i];s_.hidden=false;s_.model=M4.mul(M4.trans(o.x,o.y+Math.sin(t*2+i)*.1,o.z),M4.scale(.3,.3,.3));s_.nm=M4.nrm(s_.model);s_.nmDirty=false;s_.glow=1.3}
+      else orb(st[i],fr3[i],i*2,true)}
+    L3.pearl.hidden=true;L3.moon.hidden=true}
+  else{orb(L3.pearl,pip,0,true);orb(L3.moon,wisp,2,true);if(S.l3.alex){orb(L4.alex,bis,4,true)}
+    else if(S.l3.share){const a=L4.alexAt,s=L4.alex;s.hidden=false;s.model=M4.mul(M4.trans(a.x,a.y+Math.sin(t*2)*.1,a.z),M4.scale(.3,.3,.3));s.nm=M4.nrm(s.model);s.nmDirty=false;s.glow=1.2}
+    else L4.alex.hidden=true;
+    for(let i=0;i<3;i++){const p=L4.plates[i],on=((S.l3.plates|0)>>i)&1;p.ring.glow=on?1.6:.4+.3*Math.sin(t*2+i);p.food.hidden=!on;if(on){p.food.model=M4.mul(M4.trans(p.x,p.y+.25,p.z),M4.scale(.32,.2,.32));p.food.nm=M4.nrm(p.food.model);p.food.nmDirty=false}}}
+  L3.srcR+=(6.5-L3.srcR)*Math.min(1,dt*.8);R.src=[pip.x,pip.z,L3.srcR];
+  /* the castle door */
+  L4.gateOpen+=((S.l3.gate2?1:0)-L4.gateOpen)*Math.min(1,dt*1.2);
+  if(id==='castle'){const o=L4.gateOpen*11.5;L4.slab.model=M4.trans(L4.gate.x,L4.gate.y-o,L4.gate.z);L4.slab.nm=M4.nrm(L4.slab.model);L4.slab.nmDirty=false}
+  l3Still(dt);
+  /* Shade is skittish at the table: she bolts to a farther seat if Chloe runs at her */
+  if(id==='hollow'&&((S.l3.plates|0)&7)===7&&!S.l3.share){
+    L4.fleeT=(L4.fleeT||0)-dt;const d=Math.hypot(P.x-tw.x,P.z-tw.z);
+    if(!L4.fleeTo)L4.fleeTo={x:tw.x,z:tw.z};
+    if(L4.fleeT<=0&&d<10&&P.speed>3.0){const tb=L4.tb,seats=[{x:tb.x+6.4,z:tb.z},{x:tb.x,z:tb.z-4.2},{x:tb.x+4,z:tb.z+4.5}];
+      seats.sort((a,b)=>Math.hypot(b.x-P.x,b.z-P.z)-Math.hypot(a.x-P.x,a.z-P.z));L4.fleeTo=seats[0];L4.fleeT=1.4;
+      if(!S.hint.l4skit){S.hint.l4skit=1;toast('Shade bolts when you run. Walk slowly.',4)}}
+    const dx=L4.fleeTo.x-tw.x,dz=L4.fleeTo.z-tw.z,dd=Math.hypot(dx,dz);if(dd>.05){const sp=Math.min(dd,3.8*dt);tw.x+=dx/dd*sp;tw.z+=dz/dd*sp}}
+  /* Sable's shadow copies Chloe's steps across the throne room until she reaches the middle */
+  if(id==='castle'&&S.l3.gate2&&!S.l3.sable){const cx=L4.throne.x;
+    const tx=Math.max(cx-10,Math.min(cx+10,2*cx-P.x));tw.x+=(tx-tw.x)*Math.min(1,dt*4);tw.z=L4.throne.z;
+    if(!S.hint.l4mirror&&P.z<L4.gate.z-2){S.hint.l4mirror=1;toast('Shade steps the opposite way. Her shadow copies every move. Walk down the middle.',6)}}
+  /* Shade / Sable turns to face Chloe */
+  tw.y=l4H(G,tw.x,tw.z)+(id==='castle'?.4:0);
+  if(id==='castle'||id==='hollow'){const th=Math.atan2(P.x-tw.x,P.z-tw.z);tw.h+=angDiffS(tw.h,th)*Math.min(1,dt*3)}
+  if(id==='castle')tw.gone=tw.gone&&(S.l3.end===2);
+}
+
 /* ---------- Saving: everything Chloe has done lives in the browser (localStorage) ---------- */
-const SAVE_KEY='chloeSave',SAVE_FIELDS=['stars','crystals','power','bank','learned','built','met','done','found','bag','treats','gems','recipes','hearts','gifted','hosted','lovedKnown','chatted','skills','made','feast','rides'];
+const SAVE_KEY='chloeSave',SAVE_FIELDS=['stars','crystals','power','bank','learned','built','met','done','found','bag','treats','gems','recipes','hearts','gifted','hosted','lovedKnown','chatted','skills','made','feast','rides','l3'];
 let saveReady=false,saveT=0;
 const hasSave=()=>{try{return !!localStorage.getItem(SAVE_KEY)}catch(e){return false}};
 function eraseSave(){try{localStorage.removeItem(SAVE_KEY);localStorage.removeItem('chloePalace')}catch(e){}}
@@ -2694,7 +3480,7 @@ function loadGame(){
       (d.stars||[]).forEach((g,i)=>{if(g&&stars[i]){stars[i].got=true;stars[i].it.hidden=true}});
       for(const k in d.bridges||{}){const b=bridges[k],r=d.bridges[k];if(!b)continue;
         bridgeShow(b,Math.min(6,r.n|0));
-        if(b.pieces&&Array.isArray(r.p)){for(let i=0;i<3;i++)b.pieces[i]=SKY_PIECES[r.p[i]]?r.p[i]:null}}
+        if(b.pieces&&Array.isArray(r.p)){{const cp=skyCleanPieces(r.p);for(let i=0;i<b.pieces.length;i++)b.pieces[i]=cp[i]}}}
       S.built=bridges.falls.built;
       (d.pads||[]).forEach((kind,i)=>{const p=SOC.pads[i];if(p&&kind&&SOC.protoPieces[kind])setPiece(p,kind)});
       for(const f of SOC.friends)if(S.hosted[f.def.id]){const pad=SOC.pads.find(p=>p.kind===f.def.piece);if(pad)hostPlace(f,pad)}
@@ -2848,7 +3634,7 @@ const KIND_ORDER=['rose','citrine','aqua','peridot','amethyst','opal'];
 const RAR=['','Common','Uncommon','Rare','Legendary'];
 const S={phase:'loading',stars:0,awake:false,crystals:0,power:0,learned:false,built:0,met:false,done:false,
   learnT:0,buildT:0,t:0,toastT:0,hint:{},friendJoy:0,collected:{},found:{},bank:0,
-  bag:{berry:0,sugar:0,mint:0,drop:0},treats:{},gems:{},recipes:{},hearts:{},gifted:{},hosted:{},lovedKnown:{},chatted:{},skills:{},made:0,feast:false,modal:null,tab:'crystals',act:null,pal:{rooms:{},in:false,out:null},rides:{}};
+  bag:{berry:0,sugar:0,mint:0,drop:0},treats:{},gems:{},recipes:{},hearts:{},gifted:{},hosted:{},lovedKnown:{},chatted:{},skills:{},made:0,feast:false,modal:null,tab:'crystals',act:null,pal:{rooms:{},in:false,out:null},rides:{},l3:{haze:0,door:0,entered:0,pearl:0,lit:0,moon:0,shade:0,plates:0,share:0,alex:0,gate2:0,sable:0,end:0,pk:[],stand:0}};
 const P={x:0,y:0,z:0,vx:0,vy:0,vz:0,h:Math.PI,grounded:true,zone:'spire',coyote:0,hopped:false,wing:T.wingMax,
   lastSafe:null,safeT:0,jumpHeld:false,landT:0,takeT:0,chan:false,sprint:false,air:0,speed:0};
 const CAM={yaw:0,pitch:T.cam.pitch,dist:T.cam.dist,tx:0,ty:0,tz:0,lastDrag:-9,auto:true};
@@ -2985,6 +3771,7 @@ function setupWorld(gl){
   stars.forEach(s=>{if(s.group==='bridge')s.it.hidden=true});
   socialSetup(gl,LAND);skyBuild(gl);palInitDoor();palLoad();if(palAnyBuilt())palBuild();loadGame();
   makeCloudsSolid();
+  l3Build(gl);l4Build(gl);
   placeStart();
 }
 /* every cloud you can see holds Chloe up: puffs are domes, the old edge clouds use their own triangles, and the cloud sea is a floor */
@@ -3009,6 +3796,7 @@ function nearestCrystal(zoneOK){
 function objective(){
   if(!S.awake)return{text:'',target:null};
   if(S.pal.in)return palObjective();
+  {const lo=l3Objective();if(lo)return lo}
   if(P.ride)return{text:'Riding the rainbow! '+P.ride.t.toFixed(1)+' s  ·  Space to jump off',target:null};
   if(S.done){const po=palOutsideObjective();if(po)return po;return objective2()}
   if(S.crystals===0&&S.built===0){const c=crystals[0];return{text:'Find your first magic crystal',target:c.c,kind:'crystal'}}
@@ -3082,7 +3870,7 @@ function update(dt){
     const t=ob.target;
     if(Math.random()<dt*28)spawn(t[0]+rnd(-.12,.12),t[1]-.4+rnd(0,.1),t[2]+rnd(-.12,.12),{vy:rnd(1.2,2.0),life:1.7,max:1.7,r:1,g:.88,b:.45,s:.16,drag:.2});
   }
-  socialUpdate(dt,playing);palFrame(dt);skyFrame(dt);if(playing)palTick(dt);
+  socialUpdate(dt,playing);l3Update(dt,playing);palFrame(dt);skyFrame(dt);if(playing)palTick(dt);
   /* ghost bridge shimmer */
   for(const k in bridges){const br=bridges[k];
     br.stripes.forEach((s,i)=>{
@@ -3145,7 +3933,7 @@ function update(dt){
     if(P.flying&&P.wing<=0)P.flying=false
     /* the sky has a soft edge: past the kingdom a breeze carries Chloe back toward the clouds */
     {const dx=10-P.x,dz=62-P.z,e=Math.hypot(dx/190,dz/165);
-     if(e>1){const sp=Math.min(9,(e-1)*25)*dt/(Math.hypot(dx,dz)||1);P.x+=dx*sp;P.z+=dz*sp;
+     if(e>1&&e<2.3){const sp=Math.min(9,(e-1)*25)*dt/(Math.hypot(dx,dz)||1);P.x+=dx*sp;P.z+=dz*sp;
        toastOnce('edge','A warm breeze is carrying you back to the clouds.',5)}}
     if(P.vy<T.fallMax)P.vy=T.fallMax;
   }else{P.air=0;P.flying=false;P.wing=Math.min(wingMax(),P.wing+dt*3)}
@@ -3407,6 +4195,7 @@ function render(){
   {const k=-.05,br=Math.sin(S.t*.8)*.05;R.wind=[P.vx*k+.03*Math.sin(S.t*.5)+br*.2,(P.vy||0)*-.025,P.vz*k+br];}
   if(S.phase==='play'&&!S.pal.in&&!P.ride&&!wireOn)R.xray(cat.items,[1,.62,.88],.3);
   R.draw(cat.items,false);
+  l3DrawShade();l4Draw();
   if(wireOn){R.draw(cat.items,true);R.drawWire(cat.items)}
   if(S.pal.in)R.draw(PAL.all,true);else R.draw(world.items,true);
   R.particles(partList());
@@ -3597,7 +4386,7 @@ function toggleMute(){Snd.muted=!Snd.muted;$('mute').classList.toggle('off',Snd.
     await load((m,p)=>{$('loadmsg').textContent=m;$('loadbar').style.width=(p*100)+'%'});
     S.phase='title';
     $('loading').classList.remove('on');$('title').classList.add('on');
-    window.__g={camBehind,camToggleFollow,camClear,saveGame,loadGame,bridgeShow,eraseSave,SOC,PIECES,SKY,SKY_I,SKY_PIECES,skyRideStart,skyRidePrep,skyRebuildRail,skyKitPanel,skyBridge,skyObjective,PAL,PF,PAL_ROOMS,palBuild,palRelayout,palEnter,palExit,palShow,palDesigner,palPlotPanel,palNearIn,palState,PAL_PAINT,PAL_FLOORS,CSEL,clOpen,clClose,clStep,clOk,clMenu,clPlay,clApply,cpPage,cpMenu,cpAct,CL_ROWS,get SOC(){return SOC},interact,doBake,giveTreat,checkHosting,setPiece,openJournal,objective2,FRIENDS,PIECES,RECIPES,LAND,KINDS,toggleAtlas,activeBridge,buildStripe,AN,an,stars,S,P,CAM,IN,T,crystals,bridges,friend,ground,allowedZones,stepAll,update,render,toast,startGame,objective,KEYS,respawn,get R(){return R},get cat(){return cat},parts,blockers,keyUpdate,world};
+    window.__g={L4,l4Enter,l4Interact,l4MapHTML,l4MapPanel,l4Objective,l4Give,l4Keep,l4Meet,l4Cands,l3LampUse,l3Count,l3Fast,l3WingK,l3H,L3_LAMPS,L3,G3,l3Enter,l3Leave,l3Update,l3Interact,l3Fr,l3H,l3Objective,camBehind,camToggleFollow,camClear,saveGame,loadGame,bridgeShow,eraseSave,SOC,PIECES,SKY,SKY_I,SKY_PIECES,skyRideStart,skyRidePrep,skyRebuildRail,skyKitPanel,skyBridge,skyObjective,PAL,PF,PAL_ROOMS,palBuild,palRelayout,palEnter,palExit,palShow,palDesigner,palPlotPanel,palNearIn,palState,PAL_PAINT,PAL_FLOORS,CSEL,clOpen,clClose,clStep,clOk,clMenu,clPlay,clApply,cpPage,cpMenu,cpAct,CL_ROWS,get SOC(){return SOC},interact,doBake,giveTreat,checkHosting,setPiece,openJournal,objective2,FRIENDS,PIECES,RECIPES,LAND,KINDS,toggleAtlas,activeBridge,buildStripe,AN,an,stars,S,P,CAM,IN,T,crystals,bridges,friend,ground,allowedZones,stepAll,update,render,toast,startGame,objective,KEYS,respawn,get R(){return R},get cat(){return cat},parts,blockers,keyUpdate,world};
     if(!/test/.test(location.hash))requestAnimationFrame(t=>{last=t;frame(t)});
   }catch(e){
     $('loadmsg').textContent='Sorry, the kingdom could not load: '+e.message;console.error(e);
