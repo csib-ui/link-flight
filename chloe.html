@@ -22,7 +22,7 @@ body{font-family:var(--font);color:var(--ink);-webkit-user-select:none;user-sele
 #mag.glow{box-shadow:0 0 0 3px #fff,0 0 22px 6px rgba(255,150,230,.9);transform:scale(1.04)}
 #pips{display:flex;gap:4px}
 #pips i{width:13px;height:20px;border-radius:7px;background:rgba(90,70,140,.18);border:2px solid rgba(90,70,140,.2);box-sizing:border-box;transition:all .25s}
-#pips i.on{border-color:#fff}
+#pips i.on{border-color:#fff}#pips i:nth-child(7).on{background:#ff8fc0}#pips i:nth-child(8).on{background:#ffe27a}#bankN{font-size:12px;font-weight:900;margin-left:4px;color:#6a3fd0}
 #pips i:nth-child(1).on{background:#ff5d73}#pips i:nth-child(2).on{background:#ff9a3c}#pips i:nth-child(3).on{background:#ffd23f}
 #pips i:nth-child(4).on{background:#4bd68f}#pips i:nth-child(5).on{background:#3ab5f7}#pips i:nth-child(6).on{background:#a56cf0}
 #goalbar{left:50%;top:max(12px,env(safe-area-inset-top,0px));transform:translate(-50%,-14px);opacity:0;transition:all .4s;display:flex;align-items:center;gap:12px;max-width:min(54vw,560px)}
@@ -166,7 +166,7 @@ body.playing .cpad{display:block}body.playing:not(.touch) #help{left:max(124px,c
       <span id="starsN">0</span></div>
     <div class="pill" id="mag" title="Horn magic">
       <svg viewBox="0 0 24 24"><path d="M12 1 16 20H8Z" fill="#8a5bda" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M9.5 13.5 14.5 11M10.4 9.4 13.6 8M11 5.8 12.8 5.3" stroke="#ffb629" stroke-width="1.6" stroke-linecap="round"/></svg>
-      <span id="pips"><i></i><i></i><i></i><i></i><i></i><i></i></span></div>
+      <span id="pips"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span><b id="bankN" title="Reserve magic" style="display:none"></b></div>
     <div class="pill" id="bag" title="Ingredients in your bag"><span class="ig"><i style="background:#7a6cff"></i><b id="nb_berry">0</b></span><span class="ig"><i style="background:#ff9fc8"></i><b id="nb_sugar">0</b></span><span class="ig"><i style="background:#8ff0d0"></i><b id="nb_mint">0</b></span><span class="ig"><i style="background:#9fd4ff"></i><b id="nb_drop">0</b></span></div>
     <div class="pill" id="wingP" style="display:none" title="Flight energy"><svg viewBox="0 0 24 24"><path d="M3 15c3-7 8-10 18-10-1 8-6 12-12 12-2 0-4-.6-6-2Z" fill="#9fd4ff" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M8 14c3-2 6-4 9-6" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round"/></svg><span class="wbar"><i id="wfill"></i></span></div>
     <div class="pill" id="treatsP" title="Treats ready to give"><svg viewBox="0 0 24 24"><path d="M5 12h14l-1.5 8h-11Z" fill="#ffb877" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><path d="M6 12c0-4 3-7 6-7s6 3 6 7Z" fill="#ff8fc0" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/><circle cx="12" cy="4.2" r="1.6" fill="#ff5d73"/></svg><b id="ntreat">0</b></div>
@@ -1176,6 +1176,16 @@ const SKILLS={
   green:{name:'Green Thumb',text:'Ingredients grow back faster and you gather from farther away.'},
   wings:{name:'Wind Wings',text:'You can glide much longer.'}
 };
+const SKILLS2={
+  hop:{name:'Puff Hop, higher',text:'Your hop goes higher still.'},
+  batch:{name:'Big Batch, bigger',text:'Every bake makes three treats.'},
+  green:{name:'Green Thumb, greener',text:'Ingredients grow back in a flash and you gather from farther away.'},
+  wings:{name:'Wind Wings, wider',text:'You can glide for a very long time.'}
+};
+const HMAX=5;
+/* a friend's request (4th heart) is their last-liked treat; the 5th heart is their favourite again */
+const askOf=d=>d.likes[d.likes.length-1];
+const bakeN=()=>S.skills.batch2?3:S.skills.batch?2:1;
 const FRIENDS=[
   {id:'pip',name:'Pip',trait:'Shy cloud puff',home:'Rainbow Falls',zone:'falls',loves:'cupcake',likes:['tart','sparkle'],piece:'rose',skill:'hop',
    bob:[.03,1.6],
@@ -1226,8 +1236,8 @@ const FR_BY_ID={};FRIENDS.forEach(f=>FR_BY_ID[f.id]=f);
 
 /* ---------- state lives in game.js (S) ---------- */
 let SOC=null;const PANEL={};
-const wingMax=()=>T.wingMax*(S.skills.wings?1.6:1)*l3WingK();
-const gatherR=()=>S.skills.green?1.5:.95;
+const wingMax=()=>T.wingMax*(S.skills.wings2?2:S.skills.wings?1.6:1)*l3WingK();
+const gatherR=()=>S.skills.green2?2:S.skills.green?1.5:.95;
 const heartsOf=id=>S.hearts[id]||0;
 
 /* ---------- setup ---------- */
@@ -1316,7 +1326,7 @@ function socialUpdate(dt,playing){
     const bob=Math.sin(t*2+g.ph)*.06;
     g.it.model=M4.mul(M4.trans(g.x,g.y+bob,g.z),M4.mul(M4.rotY(t*1.5+g.ph),M4.scale(.17,.2,.17)));g.it.nm=M4.nrm(g.it.model);g.it.nmDirty=false;g.it.glow=.4+.4*Math.sin(t*3+g.ph);
     if(playing&&Math.hypot(g.x-P.x,g.z-P.z)<gatherR()&&Math.abs(g.y-P.y-.6)<1.8){
-      g.got=true;g.it.hidden=true;g.rt=(S.skills.green?22:42);S.bag[g.kind]++;
+      g.got=true;g.it.hidden=true;g.rt=(S.skills.green2?12:S.skills.green?22:42);S.bag[g.kind]++;
       burst(g.x,g.y,g.z,10,[ING[g.kind].col],1.6,.14,.8);Snd.chime(S.bag[g.kind]%6);
       toastOnce('ing_'+g.kind,'You picked a '+ING[g.kind].name+'. Take ingredients to the palace oven!',3.4);
     }
@@ -1349,7 +1359,8 @@ function socialUpdate(dt,playing){
   const warm=kingdomWarmth();
   for(const it of world.items)if(/glowing window/.test(it.name)){it.glow=(it.glowBase==null?(it.glowBase=it.glow||0):it.glowBase)+warm*.12}
   /* crystals grow back */
-  for(const c of crystals){if(c.got&&c.rt>0){c.rt-=dt;if(c.rt<=0&&Math.hypot(c.c[0]-P.x,c.c[2]-P.z)>2.5){c.got=false;c.it.hidden=false;burst(c.c[0],c.c[1],c.c[2],14,[KINDS[c.kind].col],1.4,.18,.6)}else if(c.rt<=0)c.rt=.5}}
+  S.kt=(S.kt||0)-dt;if(S.kt<=0){S.kt=2;keeperCheck()}
+  for(const c of crystals){if(c.got&&c.rt>0){c.nt=(c.nt||0)-dt;if(c.nt<=0&&Math.hypot(c.c[0]-P.x,c.c[2]-P.z)<4.5&&playing){c.nt=30;const m=c.rt>=90?'about '+Math.ceil(c.rt/60)+' minutes':'less than a minute';toast('A '+KINDS[c.kind].name+' crystal is growing back here. Ready in '+m+'.',3.6)}c.rt-=dt;if(c.rt<=0&&Math.hypot(c.c[0]-P.x,c.c[2]-P.z)>2.5){c.got=false;c.it.hidden=false;burst(c.c[0],c.c[1],c.c[2],14,[KINDS[c.kind].col],1.4,.18,.6)}else if(c.rt<=0)c.rt=.5}}
   /* what can be done here? */
   S.act=playing?nearAction():null;updateAct();
 }
@@ -1386,18 +1397,18 @@ function interact(){
 function openPanel(html){$('panelCard').innerHTML=html;$('panel').classList.add('on');S.modal='panel';IN.magic=false;ui.magic=false;updateAct()}
 function closePanel(){$('panel').classList.remove('on','side');if(S.modal==='panel')S.modal=null;for(const k in PANEL)delete PANEL[k]}
 const dot=c=>'<i class="dotc" style="background:rgb('+c.map(v=>Math.round(v*255)).join(',')+')"></i>';
-const heartsHTML=n=>'<span class="hearts">'+'♥'.repeat(n)+'<span class="off">'+'♥'.repeat(3-n)+'</span></span>';
+const heartsHTML=n=>'<span class="hearts">'+'♥'.repeat(n)+'<span class="off">'+'♥'.repeat(HMAX-n)+'</span></span>';
 
 /* --- baking --- */
 function openBake(){
   const bowl=[];
   const render=(msg)=>{
-    const can=bowl.length===2&&S.learned&&S.power>0;
+    const can=bowl.length===2&&S.learned&&magicHave()>0;
     let h='<h1>Palace Oven</h1><div class="ch">Pick two ingredients</div><div class="opts">';
     for(const k of ING_ORDER){const d=ING[k],n=S.bag[k]-bowl.filter(b=>b===k).length;h+='<button class="opt" data-a="pick" data-v="'+k+'"'+(n<=0?' disabled':'')+'>'+dot(d.col)+'<b>'+d.name+'</b><span>'+n+' in bag</span></button>'}
     h+='</div><div class="bowl">Bowl: '+(bowl.length?bowl.map(k=>dot(ING[k].col)+ING[k].name).join(' + '):'<em>empty</em>')+'</div>';
     if(msg)h+='<p class="msg">'+msg+'</p>';
-    else if(!S.learned||S.power<1)h+='<p class="msg">The oven needs one spark of horn magic. Find a crystal!</p>';
+    else if(!S.learned||magicHave()<1)h+='<p class="msg">The oven needs one spark of horn magic. Find a crystal!</p>';
     else if(bowl.length===2){const r=recipeFor(bowl[0],bowl[1]);h+='<p class="msg">'+(S.recipes[r.id]?'This makes '+r.name+'.':'A new recipe? Bake it and see!')+'</p>'}
     h+='<div class="row"><button class="go" data-a="bake"'+(can?'':' disabled')+'>Bake!</button><button class="go alt" data-a="clear">Clear bowl</button><button class="go alt" data-a="close">Close</button></div>';
     openPanel(h);
@@ -1406,16 +1417,16 @@ function openBake(){
   PANEL.clear=()=>{bowl.length=0;render()};
   PANEL.bake=()=>{
     if(bowl.length!==2)return;const r=doBake(bowl[0],bowl[1]);if(!r)return;
-    const n=S.skills.batch?2:1;
+    const n=bakeN();
     openPanel('<h1>Fresh from the oven!</h1><div class="big" style="color:rgb('+r.col.map(v=>Math.round(v*180)).join(',')+')">'+dot(r.col)+r.name+(n>1?' ×2':'')+'</div><p>'+r.blurb+'</p><p class="msg">'+(r.first?'New recipe added to your journal! ':'')+'Give it to a friend who would love it.</p><div class="row"><button class="go" data-a="again">Bake more</button><button class="go alt" data-a="close">Close</button></div>');
     PANEL.again=()=>openBake();PANEL.close=closePanel;
   };
   PANEL.close=closePanel;render();
 }
 function doBake(a,b){
-  const r=recipeFor(a,b);if(!r||S.bag[a]<1||S.bag[b]<1||!S.learned||S.power<1)return null;
-  S.bag[a]--;S.bag[b]--;S.power--;
-  const n=S.skills.batch?2:1;S.treats[r.id]=(S.treats[r.id]||0)+n;S.made+=n;
+  const r=recipeFor(a,b);if(!r||S.bag[a]<1||S.bag[b]<1||!S.learned||magicHave()<1)return null;
+  S.bag[a]--;S.bag[b]--;magicSpend(1);
+  const n=bakeN();S.treats[r.id]=(S.treats[r.id]||0)+n;S.made+=n;
   const first=!S.recipes[r.id];S.recipes[r.id]=1;
   SOC.oven.baking=2.2;burst(SOC.oven.x,SOC.oven.y+1.3,SOC.oven.z+.4,26,[r.col,[1,.9,.5]],2.4,.22,1.2);Snd.fanfare();flash=.3;
   return Object.assign({first},r);
@@ -1426,6 +1437,8 @@ function openTalk(f){
   const d=f.def,L=d.lines;
   const known=!!S.chatted[d.id];
   let text=known?(S.hosted[d.id]?L.hosted[(S.made+heartsOf(d.id))%L.hosted.length]:(heartsOf(d.id)>=3?L.ready:L.hint)):L.intro;
+  const ask=()=>{const h=heartsOf(d.id);if(h===3&&S.gifted[d.id])return d.name+' has a request: bring '+REC_BY_ID[askOf(d)].name+' ('+REC_BY_ID[askOf(d)].need.map(k=>ING[k].name).join(' + ')+').';
+    if(h===4)return d.name+' would love '+REC_BY_ID[d.loves].name+' one more time, for a very best friend.';return ''};
   const show=(txt,extra)=>{
     const have=Object.keys(S.treats).filter(k=>S.treats[k]>0);
     let h='<h1>'+d.name+'</h1><div class="ch">'+d.trait+' · '+d.home+'</div><div class="say">“'+txt+'”</div>'+heartsHTML(heartsOf(d.id))+(extra?'<p class="msg">'+extra+'</p>':'');
@@ -1435,7 +1448,7 @@ function openTalk(f){
     if(!have.length)h+='<p class="small">No treats yet. Bake something at the palace oven!</p>';
     openPanel(h);
   };
-  PANEL.chat=()=>{S.chatted[d.id]=1;show(heartsOf(d.id)>=3&&!S.hosted[d.id]?L.ready:L.hint,'Tip: '+d.name+' loves '+REC_BY_ID[d.loves].name+' ('+REC_BY_ID[d.loves].need.map(k=>ING[k].name).join(' + ')+').')};
+  PANEL.chat=()=>{S.chatted[d.id]=1;show(heartsOf(d.id)>=3&&!S.hosted[d.id]?L.ready:L.hint,ask()||('Tip: '+d.name+' loves '+REC_BY_ID[d.loves].name+' ('+REC_BY_ID[d.loves].need.map(k=>ING[k].name).join(' + ')+').'))};
   PANEL.give=()=>{
     const have=Object.keys(S.treats).filter(k=>S.treats[k]>0);
     let h='<h1>Give to '+d.name+'</h1><div class="ch">Choose a treat</div><div class="opts">';
@@ -1448,14 +1461,26 @@ function openTalk(f){
   if(!known)S.chatted[d.id]=1;
 }
 function giveTreat(f,id){
-  const d=f.def,L=d.lines;S.treats[id]--;
+  const d=f.def,L=d.lines;
+  if(!(S.treats[id]>0))return{line:'You do not have that treat any more.',extra:''};
+  S.treats[id]--;
   const loved=d.loves===id,liked=d.likes.includes(id);
-  const before=heartsOf(d.id);S.hearts[d.id]=Math.min(3,before+(loved?2:1));
+  const before=heartsOf(d.id);
+  let tier='';
+  if(before<3)S.hearts[d.id]=Math.min(3,before+(loved?2:1));
+  else if(before===3&&id===askOf(d)){S.hearts[d.id]=4;tier='ask'}
+  else if(before===4&&loved){S.hearts[d.id]=5;tier='fav'}
   if(loved)S.lovedKnown[d.id]=1;
   const line=loved?L.loved:liked?L.liked:L.thanks[(S.made+before)%L.thanks.length];
   burst(f.x,f.y+1.2,f.z,loved?36:18,[[1,.5,.7],[1,.8,.9]],2.2,.2,1.6);Snd.chime(loved?5:3);if(loved)flash=.3;
   let extra=loved?d.name+' loves this!':'';
-  if(S.hearts[d.id]>=3&&!S.gifted[d.id]){
+  if(tier==='ask'){
+    const gk=['rose','citrine','aqua','peridot'][(S.made+d.id.length)%4];S.gems[gk]=(S.gems[gk]||0)+1;
+    extra=d.name+' asked for this. Request done! A '+KINDS[gk].name+' crystal, as a thank you. Next, give '+REC_BY_ID[d.loves].name+' once more.';Snd.fanfare();flash=.4;
+  }else if(tier==='fav'){
+    S.skills[d.skill+'2']=true;const sk=SKILLS2[d.skill];
+    extra='Best friends! New skill from '+d.name+': '+sk.name+'. '+sk.text;Snd.fanfare();flash=.6;
+  }else if(S.hearts[d.id]>=3&&!S.gifted[d.id]){
     S.gifted[d.id]=1;S.skills[d.skill]=true;const sk=SKILLS[d.skill];
     extra='A new skill from '+d.name+': '+sk.name+'! '+sk.text;Snd.fanfare();flash=.5;
   }else if(before>=3){
@@ -1463,6 +1488,7 @@ function giveTreat(f,id){
   }
   const hs=checkHosting();if(hs)extra=(extra?extra+' ':'')+hs;
   else if(S.hearts[d.id]>=3&&!S.hosted[d.id])extra=(extra?extra+' ':'')+'Idea: build a '+PIECES[d.piece].name+' at the palace.';
+  keeperCheck();
   return{line,extra};
 }
 function hostPlace(f,pad){
@@ -1519,7 +1545,7 @@ function clearPiece(p){for(const it of p.items){const i=SOC.draw.indexOf(it);if(
 
 /* ---------- journal ---------- */
 function journalHTML(tab){
-  const tabs=[['crystals','Crystals'],['friends','Friends'],['recipes','Recipes'],['palace','Palace'],['sky','Sky'],['map','Map'],['kingdom','Kingdom']];
+  const tabs=[['crystals','Crystals'],['friends','Friends'],['recipes','Recipes'],['palace','Palace'],['sky','Sky'],['map','Map'],['shop','Sparkle Shop'],['kingdom','Kingdom']];
   let h='<div class="tabs">'+tabs.map(([k,n])=>'<button class="tab'+(k===tab?' on':'')+'" data-t="'+k+'">'+n+'</button>').join('')+'</div>';
   if(tab==='crystals'){
     h+='<div class="ch">Where to find every crystal</div><div class="list">'+KIND_ORDER.map(k=>{const d=KINDS[k],n=S.found[k]||0;
@@ -1531,7 +1557,8 @@ function journalHTML(tab){
       return '<div class="ak got"><div class="gemI" style="--g:'+({pip:'#fff',biscuit:'#ffb877',wisp:'#7fe0b8',tumble:'#a89af0'})[f.id]+'"></div><div class="at"><b>'+f.name+'</b><span class="cnt">'+f.trait+' · '+f.home+'</span>'+heartsHTML(n)+
         '<p><b>Dreams of:</b> '+(S.lovedKnown[f.id]||S.chatted[f.id]?r.name+' ('+r.need.map(k=>ING[k].name).join(' + ')+')':'a treat. Chat to find out.')+'</p>'+
         '<p><b>Would love at the palace:</b> '+(n>=3?PIECES[f.piece].name:'(becomes clear as you grow closer)')+'</p>'+
-        '<p><b>Gift:</b> '+(S.gifted[f.id]?sk.name+' — '+sk.text:'comes with three hearts')+'</p>'+(S.hosted[f.id]?'<p class="ok">Lives in the palace garden</p>':'')+'</div></div>'}).join('')+'</div>';
+        '<p><b>Gift:</b> '+(S.gifted[f.id]?sk.name+' — '+sk.text:'comes with three hearts')+'</p>'+(S.gifted[f.id]?'<p><b>Best-friend gift:</b> '+(S.skills[f.skill+'2']?SKILLS2[f.skill].name+' — '+SKILLS2[f.skill].text:(n>=4?'give '+REC_BY_ID[f.loves].name+' once more':n>=3?'bring '+REC_BY_ID[askOf(f)].name+' as a request, then '+REC_BY_ID[f.loves].name:'comes later')) +'</p>':'')+(S.hosted[f.id]?'<p class="ok">Lives in the palace garden</p>':'')+'</div></div>'}).join('')+'</div>';
+  }else if(tab==='shop'){h+=shopHTML()
   }else if(tab==='palace'){h+=palJournalHTML()}else if(tab==='sky'){h+=skyJournalHTML()}else if(tab==='map'){h+=l4MapHTML(false)}else if(tab==='recipes'){
     h+='<div class="ch">Recipes</div><div class="list">'+RECIPES.map(r=>{const got=S.recipes[r.id];
       return '<div class="ak'+(got?' got':'')+'"><div class="gemI" style="--g:rgb('+r.col.map(v=>Math.round(v*255)).join(',')+');clip-path:circle(48%)"></div><div class="at"><b>'+(got?r.name:'Unknown recipe')+'</b><span class="cnt">'+(S.treats[r.id]||0)+' ready to give</span>'+
@@ -1539,8 +1566,8 @@ function journalHTML(tab){
       '<div class="ch" style="margin-top:12px">Where ingredients grow</div><div class="list">'+ING_ORDER.map(k=>'<div class="ak got"><div class="gemI" style="--g:rgb('+ING[k].col.map(v=>Math.round(v*255)).join(',')+');clip-path:circle(48%)"></div><div class="at"><b>'+ING[k].name+'</b><span class="cnt">'+S.bag[k]+' in your bag</span><p>'+ING[k].where+'. It grows back.</p></div></div>').join('')+'</div>';
   }else{
     const sk=Object.keys(SKILLS);
-    h+='<div class="ch">Your kingdom</div><div class="list"><div class="ak got"><div class="at"><b>Kingdom warmth</b><span class="cnt">'+kingdomWarmth().toFixed(1)+' · lights the palace windows</span><p>Friends hosted: '+FRIENDS.filter(f=>S.hosted[f.id]).length+' of '+FRIENDS.length+'</p><p>Pieces built: '+SOC.pads.filter(p=>p.kind).length+' of '+SOC.pads.length+'</p><p>Treats baked: '+S.made+'</p></div></div>'+
-      '<div class="ak got"><div class="at"><b>Skills from friends</b>'+sk.map(k=>'<p>'+(S.skills[k]?'<b>'+SKILLS[k].name+'</b>: '+SKILLS[k].text:'<span style="opacity:.6">Locked: a friend will teach you.</span>')+'</p>').join('')+'</div></div></div>';
+    h+='<div class="ch">Your kingdom</div><div class="list"><div class="ak got"><div class="at"><b>'+keeperTitle()+'</b><span class="cnt">Keeper points: '+keeperPts()+(keeperNext()?' · next title at '+keeperNext():' · highest title')+'</span><p>Points come from rooms built, friends hosted, crystal kinds found, bridges rebuilt, skills learned, best friends and rides.</p></div></div><div class="ak got"><div class="at"><b>Kingdom warmth</b><span class="cnt">'+kingdomWarmth().toFixed(1)+' · lights the palace windows</span><p>Friends hosted: '+FRIENDS.filter(f=>S.hosted[f.id]).length+' of '+FRIENDS.length+'</p><p>Pieces built: '+SOC.pads.filter(p=>p.kind).length+' of '+SOC.pads.length+'</p><p>Treats baked: '+S.made+'</p></div></div>'+
+      '<div class="ak got"><div class="at"><b>Skills from friends</b>'+sk.map(k=>'<p>'+(S.skills[k]?'<b>'+SKILLS[k].name+'</b>: '+SKILLS[k].text+(S.skills[k+'2']?' <b>'+SKILLS2[k].name+'</b>: '+SKILLS2[k].text:''):'<span style="opacity:.6">Locked: a friend will teach you.</span>')+'</p>').join('')+'</div></div></div>';
   }
   return h;
 }
@@ -1589,6 +1616,64 @@ function objective2(){
   if(S.feast)return{text:'The Kingdom Feast is ready. Visit your friends!',target:null};
   return{text:'Visit your friends and keep the kingdom warm.',target:null};
 }
+
+
+/* ---------- magic: the horn and the bank ---------- */
+const magicHave=()=>S.power+S.bank;
+function magicSpend(n){const a=Math.min(S.power,n);S.power-=a;n-=a;if(n>0)S.bank=Math.max(0,S.bank-n)}
+/* the horn refills from the bank whenever there is room */
+function bankTopUp(){if(S.bank>0&&S.power<T.powerMax){const m=Math.min(S.bank,T.powerMax-S.power);S.power+=m;S.bank-=m}}
+const hornSize=()=>6+2*(S.hornUp|0);
+
+/* ---------- Sparkle Shop: rainbow sparkles buy things ---------- */
+const SHOP=[
+  {id:'g_rose',name:'Rose Quartz crystal',cost:3,gem:'rose',note:'A common gem for building.'},
+  {id:'g_citrine',name:'Citrine crystal',cost:3,gem:'citrine',note:'A common gem for building.'},
+  {id:'g_aqua',name:'Aquamarine crystal',cost:6,gem:'aqua',note:'An uncommon gem.'},
+  {id:'g_peridot',name:'Peridot crystal',cost:6,gem:'peridot',note:'An uncommon gem.'},
+  {id:'g_amethyst',name:'Amethyst crystal',cost:10,gem:'amethyst',note:'A rare gem.'},
+  {id:'trail',name:'Golden sparkle trail',cost:8,once:1,note:'Your flight trail glitters gold.'},
+  {id:'horn',name:'Polished horn (+2 magic)',cost:0,gemCost:{amethyst:3},once:1,note:'Costs 3 amethyst gems. Your horn holds 8 magic instead of 6.'}
+];
+const sparkles=()=>S.stars-(S.spent|0);
+function shopHTML(){
+  let h='<div class="ch">Sparkle Shop</div><p class="small">You have <b>'+sparkles()+'</b> rainbow sparkles to spend. Sparkles you spend still count toward your Keeper points.</p><div class="list">';
+  for(const it of SHOP){
+    const owned=it.once&&S.shop[it.id];
+    const ok=!owned&&(it.gemCost?palHave(it.gemCost):sparkles()>=it.cost);
+    h+='<div class="ak'+(owned?' got':'')+'"><div class="at"><b>'+it.name+'</b><span class="cnt">'+(owned?'Owned':it.gemCost?'3 amethyst gems':it.cost+' sparkles')+'</span><p>'+it.note+'</p>'+
+      (owned?'':'<button class="go" data-buy="'+it.id+'"'+(ok?'':' disabled')+'>Buy</button>')+'</div></div>'}
+  return h+'</div>';
+}
+function shopBuy(id){
+  const it=SHOP.find(x=>x.id===id);if(!it||(it.once&&S.shop[id]))return;
+  if(it.gemCost){if(!palHave(it.gemCost))return;palPay(it.gemCost,1)}
+  else{if(sparkles()<it.cost)return;S.spent=(S.spent|0)+it.cost}
+  if(it.gem){S.gems[it.gem]=(S.gems[it.gem]||0)+1;toast('Bought a '+KINDS[it.gem].name+' crystal.',3)}
+  if(it.once){S.shop[id]=1}
+  if(id==='horn'){S.hornUp=1;T.powerMax=hornSize();toast('Your horn is polished. It holds 8 magic now.',4)}
+  if(id==='trail')toast('Your sparkle trail is gold!',3.6);
+  Snd.chime(5);saveGame();openJournal();
+}
+
+/* ---------- Kingdom Keeper title ---------- */
+const KEEPER=[[0,'Cloud Wanderer'],[6,'Rainbow Builder'],[14,'Palace Host'],[24,'Kingdom Keeper'],[36,'Rainbow Warden'],[48,'Guardian of the Cloud Kingdom']];
+function keeperPts(){
+  let p=0;
+  p+=Object.keys(S.pal.rooms).length*2;
+  p+=FRIENDS.filter(f=>S.hosted[f.id]).length*3;
+  p+=KIND_ORDER.filter(k=>S.found[k]).length;
+  p+=Object.values(bridges).filter(b=>b.done).length*2;
+  p+=Object.keys(S.skills).filter(k=>S.skills[k]).length;
+  p+=FRIENDS.filter(f=>heartsOf(f.id)>=5).length*2;
+  p+=Math.min(6,Object.keys(S.rides).length);
+  return p;
+}
+function keeperIdx(){const p=keeperPts();let i=0;KEEPER.forEach((k,j)=>{if(p>=k[0])i=j});return i}
+const keeperTitle=()=>KEEPER[keeperIdx()][1];
+const keeperNext=()=>{const i=keeperIdx();return i<KEEPER.length-1?KEEPER[i+1][0]:0};
+let keeperSeen=-1;
+function keeperCheck(){const i=keeperIdx();if(keeperSeen<0){keeperSeen=i;return}if(i>keeperSeen){keeperSeen=i;toast('New title: '+KEEPER[i][1]+'!',6);Snd.fanfare();flash=.5}}
 
 /* ---------- Choose your Chloe + the circle selector ----------
    Self-contained module. It only touches Chloe's own meshes (cat.items), Chloe's own DOM (#sel, #cpad)
@@ -2430,13 +2515,13 @@ function skyBuild(gl){
     const spots=[];
     const nest=(kind,x,y,z,big)=>{const c=GEM[kind],n=big?7:4,sc=big?1.35:1;for(let i=0;i<n;i++){const a=i/n*LTAU+rnd(),d=R(.28,.55)*sc;prism(GM,x+Math.cos(a)*d,y,z+Math.sin(a)*d,R(.07,.12)*sc,R(.32,.7)*sc,c,Math.cos(a)*.25,Math.sin(a)*.25)}
       if(kind==='amethyst')for(let i=0;i<6;i++){const a=i/6*LTAU+.3,d=.95*sc;blob(RK,x+Math.cos(a)*d,y+.12,z+Math.sin(a)*d,R(.3,.44),i*4+x,.7,[.74,.68,.86],[.52,.46,.68],.28,8,6)}};
-    const list=[];for(const k in isl.kinds)for(let q=0;q<isl.kinds[k];q++)list.push(k);
+    const list=[];for(const k in isl.kinds)for(let q=0;q<isl.kinds[k];q++)list.push(k);list.sort((a,b)=>(b==='opal')-(a==='opal'));/* the summit opal goes first so nothing else takes its spot */
     list.forEach((kind,i)=>{let x,z,y=null;
       for(let t=0;t<200&&y==null;t++){
         if(kind==='opal'&&peak){x=peak[0]+R(-.3,.3);z=peak[1]+R(-.3,.3)}
         else if(kind==='aqua'&&lake){const a=rnd()*LTAU;x=lake[0]+Math.cos(a)*lake[2]*R(1.05,1.25);z=lake[1]+Math.sin(a)*lake[2]*R(1.05,1.25)}
         else{const a=rnd()*LTAU,d=Math.sqrt(rnd())*Rr*.8;x=cx+Math.cos(a)*d;z=cz+Math.sin(a)*d}
-        const g=(kind==='opal'||(kind==='aqua'&&lake))?(isl.inside(x,z)&&dAn(x,z)>3?h(x,z):null):okSpot(x,z,.5);
+        const g=kind==='opal'?(isl.inside(x,z)?h(x,z):null):(kind==='aqua'&&lake)?(isl.inside(x,z)&&dAn(x,z)>3?h(x,z):null):okSpot(x,z,.5);
         if(g==null)continue;if(spots.some(s=>Math.hypot(s[0]-x,s[1]-z)<3))continue;y=g}
       if(y==null)return;spots.push([x,z]);nest(kind,x,y,z,kind==='opal'||kind==='amethyst');
       const c=Object.assign({},proto,{hidden:false,glow:0,alpha:1}),kd=KINDS[kind];
@@ -3451,7 +3536,7 @@ function l4Update(dt,playing){
 }
 
 /* ---------- Saving: everything Chloe has done lives in the browser (localStorage) ---------- */
-const SAVE_KEY='chloeSave',SAVE_FIELDS=['stars','crystals','power','bank','learned','built','met','done','found','bag','treats','gems','recipes','hearts','gifted','hosted','lovedKnown','chatted','skills','made','feast','rides','l3'];
+const SAVE_KEY='chloeSave',SAVE_FIELDS=['stars','crystals','power','bank','learned','built','met','done','found','bag','treats','gems','recipes','hearts','gifted','hosted','lovedKnown','chatted','skills','made','feast','rides','l3','shop','spent','hornUp'];
 let saveReady=false,saveT=0;
 const hasSave=()=>{try{return !!localStorage.getItem(SAVE_KEY)}catch(e){return false}};
 function eraseSave(){try{localStorage.removeItem(SAVE_KEY);localStorage.removeItem('chloePalace')}catch(e){}}
@@ -3481,6 +3566,8 @@ function loadGame(){
       for(const k in d.bridges||{}){const b=bridges[k],r=d.bridges[k];if(!b)continue;
         bridgeShow(b,Math.min(6,r.n|0));
         if(b.pieces&&Array.isArray(r.p)){{const cp=skyCleanPieces(r.p);for(let i=0;i<b.pieces.length;i++)b.pieces[i]=cp[i]}}}
+      for(const k of Object.keys(S.treats))if(!(S.treats[k]>0))delete S.treats[k];
+      T.powerMax=hornSize();S.power=Math.min(S.power,T.powerMax);
       S.built=bridges.falls.built;
       (d.pads||[]).forEach((kind,i)=>{const p=SOC.pads[i];if(p&&kind&&SOC.protoPieces[kind])setPiece(p,kind)});
       for(const f of SOC.friends)if(S.hosted[f.def.id]){const pad=SOC.pads.find(p=>p.kind===f.def.piece);if(pad)hostPlace(f,pad)}
@@ -3633,7 +3720,7 @@ const KINDS={
 const KIND_ORDER=['rose','citrine','aqua','peridot','amethyst','opal'];
 const RAR=['','Common','Uncommon','Rare','Legendary'];
 const S={phase:'loading',stars:0,awake:false,crystals:0,power:0,learned:false,built:0,met:false,done:false,
-  learnT:0,buildT:0,t:0,toastT:0,hint:{},friendJoy:0,collected:{},found:{},bank:0,
+  learnT:0,buildT:0,t:0,toastT:0,hint:{},friendJoy:0,collected:{},found:{},bank:0,shop:{},spent:0,hornUp:0,
   bag:{berry:0,sugar:0,mint:0,drop:0},treats:{},gems:{},recipes:{},hearts:{},gifted:{},hosted:{},lovedKnown:{},chatted:{},skills:{},made:0,feast:false,modal:null,tab:'crystals',act:null,pal:{rooms:{},in:false,out:null},rides:{},l3:{haze:0,door:0,entered:0,pearl:0,lit:0,moon:0,shade:0,plates:0,share:0,alex:0,gate2:0,sable:0,end:0,pk:[],stand:0}};
 const P={x:0,y:0,z:0,vx:0,vy:0,vz:0,h:Math.PI,grounded:true,zone:'spire',coyote:0,hopped:false,wing:T.wingMax,
   lastSafe:null,safeT:0,jumpHeld:false,landT:0,takeT:0,chan:false,sprint:false,air:0,speed:0};
@@ -3740,6 +3827,19 @@ function setupWorld(gl){
     const c={it,c:[s.x,s.y,s.z],o:proto.o||crystals[0].o,got:false,id:crystals.length,ph:Math.random()*6.28,zone:gz?gz.zone:'spire',h:1,gy:gz?gz.y:s.y-.7,kind:s.kind};
     world.items.push(it);crystals.push(c);
   }
+  /* extra crystals near home: a second ring of rose and citrine at the palace meadow and village, a few aqua and peridot */
+  {let sd=7;const rn=()=>(sd=(sd*16807)%2147483647)/2147483647;const proto2=crystals[0].it;
+   for(const [kind,zone,n] of [['rose','spire',6],['citrine','village',5],['aqua','falls',3],['peridot','grove',3]]){
+    const base=crystals.filter(c=>c.zone===zone);if(!base.length)continue;
+    const cx=base.reduce((s,c)=>s+c.c[0],0)/base.length,cz=base.reduce((s,c)=>s+c.c[2],0)/base.length,cy=base.reduce((s,c)=>s+c.gy,0)/base.length;
+    let placed=0;
+    for(let t=0;t<2500&&placed<n;t++){
+      const an=rn()*TAU,d=3+rn()*34,x=cx+Math.cos(an)*d,z=cz+Math.sin(an)*d,q=ground.query(x,z,cy+5);
+      if(!q||q.zone!==zone||Math.abs(q.y-cy)>5)continue;
+      if(blockers.some(b=>x>b.x0-1&&x<b.x1+1&&z>b.z0-1&&z<b.z1+1&&q.y+1>b.y0&&q.y<b.y1))continue;
+      if(crystals.some(c=>Math.hypot(c.c[0]-x,c.c[2]-z)<3.2))continue;
+      const it=Object.assign({},proto2,{hidden:false,glow:0,alpha:1});
+      crystals.push({it,c:[x,q.y+.7,z],o:crystals[0].o,got:false,id:crystals.length,ph:rn()*6.28,zone,h:1,gy:q.y,kind,extra:1});world.items.push(it);placed++}}}
   for(const c of crystals){const k=KINDS[c.kind];c.it.mat=Object.assign({},c.it.mat,{base:k.col.map(v=>Math.min(1,v*.92+.08)),emis:k.col.map(v=>v*.34)});c.it.tint=null;if(c.kind==='opal'){c.it.opal=true}}
   /* Pip, the friend */
   const sp=mkSphere(gl,16,12);
@@ -3910,7 +4010,7 @@ function update(dt){
   else if(P.jbuf>0&&P.grounded)IN.jumpPressed=true;
   if(IN.jumpPressed){
     if(P.coyote>0&&P.vy<=0.1||P.grounded){P.jbuf=0;P.vy=T.jump;P.grounded=false;P.coyote=0;P.hopped=false;P.takeT=.18;Snd.jump();burst(P.x,P.y+.05,P.z,6,[1,1,1],1.1,.16)}
-    else if(!P.hopped&&P.wing>.2){P.vy=(T.hop+1.1)*(S.skills.hop?1.25:1);P.hopped=true;P.wing-=.15;P.flapT=.35;Snd.hop();burst(P.x,P.y+.3,P.z,8,[1,.9,1],1.4,.18)}
+    else if(!P.hopped&&P.wing>.2){P.vy=(T.hop+1.1)*(S.skills.hop2?1.5:S.skills.hop?1.25:1);P.hopped=true;P.wing-=.15;P.flapT=.35;Snd.hop();burst(P.x,P.y+.3,P.z,8,[1,.9,1],1.4,.18)}
     else if(P.hopped&&P.wing>.2&&!S.pal.in){/* third press in the air: take off into real flight, and each tap while flying is a big flap */
       if(!P.flying){P.flying=true;toastOnce('flying','You are flying! Hold Space to climb, let go to drift down.',4)}
       P.vy=Math.max(P.vy,T.flyClimb*1.5);P.flapT=.3;P.wing-=.25;Snd.hop();burst(P.x,P.y+.3,P.z,6,[1,.85,1],1.2,.16)}
@@ -3928,7 +4028,7 @@ function update(dt){
       P.vy+=(want-P.vy)*Math.min(1,dt*(IN.jump?3.2:2.2));
       P.wing-=dt*(IN.jump?1.5:.7);P.gliding=true;
       if(P.y>=T.flyCeil&&P.vy>0)P.vy=0;
-      if(((P.fx=(P.fx||0)+dt)>.07)){P.fx=0;burst(P.x-Math.sin(P.h)*.4,P.y+.5,P.z-Math.cos(P.h)*.4,1,[Math.random(),Math.random(),1],.5,.2)}
+      if(((P.fx=(P.fx||0)+dt)>.07)){P.fx=0;burst(P.x-Math.sin(P.h)*.4,P.y+.5,P.z-Math.cos(P.h)*.4,1,S.shop.trail?[1,.8+Math.random()*.15,.2+Math.random()*.2]:[Math.random(),Math.random(),1],.5,.2)}
     }else if(IN.jump&&P.vy<-1.2&&P.wing>0){P.flying=false;P.vy=Math.max(P.vy,T.glideFall);P.wing-=dt;P.gliding=true}
     if(P.flying&&P.wing<=0)P.flying=false
     /* the sky has a soft edge: past the kingdom a breeze carries Chloe back toward the clouds */
@@ -3984,19 +4084,19 @@ function update(dt){
   }else P.voidAir=0;
   if(P.y<-70)respawn('A friendly mist carried you home. Next time, hold Space to fly up!');
   /* -------- magic -------- */
-  magicUpdate(dt);
+  bankTopUp();magicUpdate(dt);
   /* -------- crystals -------- */
   for(const c of crystals){
     if(c.got)continue;
     const d=Math.hypot(c.c[0]-P.x,c.c[2]-P.z),dy=c.c[1]-P.y;
     if(d<T.gather&&dy>-.6&&dy<1.8){
-      c.got=true;c.it.hidden=true;S.crystals++;c.rt=[0,100,150,240,480][KINDS[c.kind].rar];S.gems[c.kind]=(S.gems[c.kind]||0)+1;
+      c.got=true;c.it.hidden=true;S.crystals++;c.rt=[0,60,90,150,300][KINDS[c.kind].rar];S.gems[c.kind]=(S.gems[c.kind]||0)+1;
       const kd=KINDS[c.kind],gain=kd.pw,room=T.powerMax-S.power,take=Math.min(room,gain);S.power+=take;S.bank+=gain-take;
       const first=!S.found[c.kind];S.found[c.kind]=(S.found[c.kind]||0)+1;
       burst(c.c[0],c.c[1],c.c[2],34,first?[kd.col]:null,3.2,.26,1);Snd.crystal();flash=.35;
       if(first&&S.crystals>1)toast('New crystal: '+kd.name+'! Added to your Crystal Atlas (press C).',4.6);
       else if(S.crystals===1)toast('A magic crystal! Your horn is warm and tingly.',4.4);
-      else if(gain>take&&S.bank>0)toast('Your horn is full. The extra magic is saved for later.',3.6);
+      else if(gain>take&&S.bank>0)toast('Your horn is full. The extra magic goes into your reserve (the number beside the horn).',4.6);
       else toast('Another '+kd.name+'. More magic for your horn!',3.2);
       if(first&&KIND_ORDER.every(k=>S.found[k])){setTimeout(()=>{toast('Crystal Atlas complete! You are a Crystal Keeper.',6);flash=.6;Snd.fanfare()},2600)}
     }
@@ -4156,7 +4256,9 @@ function camUpdate(dt,title){
   else{CAM.dist=damp(CAM.dist,o.dist,2,dt)}
   CAM.shift=damp(CAM.shift||0,title&&innerWidth>760?2.6:0,3,dt);
   const tx=P.x-Math.cos(CAM.yaw)*CAM.shift,ty=P.y+1.1,tz=P.z+Math.sin(CAM.yaw)*CAM.shift;
-  CAM.tx=damp(CAM.tx,tx,10,dt);CAM.ty=damp(CAM.ty,ty,6,dt);CAM.tz=damp(CAM.tz,tz,10,dt);
+  /* after a respawn, door or teleport the view jumps with Chloe instead of sweeping across the sky */
+  if(Math.hypot(CAM.tx-tx,CAM.ty-ty,CAM.tz-tz)>14){CAM.tx=tx;CAM.ty=ty;CAM.tz=tz;CAM.arm=1}
+  else{CAM.tx=damp(CAM.tx,tx,10,dt);CAM.ty=damp(CAM.ty,ty,6,dt);CAM.tz=damp(CAM.tz,tz,10,dt)}
 }
 function render(){
   fdt=Math.min(.1,S.rdt||.016);
@@ -4231,9 +4333,9 @@ const RES={dpr:Math.min(window.devicePixelRatio||1,1.5),acc:0,n:0,low:0};
 /* ---------- HUD ---------- */
 const hud={arrow:null};
 function updateHUD(){
-  $('gems').textContent=S.crystals;$('starsN').textContent=S.stars;$('flash').style.opacity=flash*.6;
+  $('gems').textContent=S.crystals;$('starsN').textContent=sparkles();{const bn=$('bankN');bn.textContent=S.bank>0?'+'+S.bank:'';bn.style.display=S.bank>0?'':'none'}$('flash').style.opacity=flash*.6;
   const pw=$('pips').children;
-  for(let i=0;i<6;i++)pw[i].classList.toggle('on',i<S.power);
+  for(let i=0;i<8;i++){pw[i].style.display=i<T.powerMax?'':'none';pw[i].classList.toggle('on',i<S.power)}
   $('mag').classList.toggle('glow',P.chan);
   for(const k of ING_ORDER)$('nb_'+k).textContent=S.bag[k];
   {const wp=$('wingP'),show=!P.grounded||P.wing<wingMax()-.05;wp.style.display=show?'flex':'none';$('wfill').style.width=(100*clamp(P.wing/wingMax(),0,1))+'%'}
@@ -4333,7 +4435,7 @@ function bindInput(){
   pads.addEventListener('pointerdown',e=>{
     if(e.target.closest('.btn,.sys,button'))return;
     if(S.phase!=='play')return;
-    pads.setPointerCapture(e.pointerId);
+    try{pads.setPointerCapture(e.pointerId)}catch(x){}
     const left=e.clientX<innerWidth*.46&&e.pointerType!=='mouse';
     if(left&&!stick){
       stick={id:e.pointerId,x:e.clientX,y:e.clientY};
@@ -4351,14 +4453,20 @@ function bindInput(){
     if(stick&&e.pointerId===stick.id){stick=null;stickEl.classList.remove('on');IN.sx=IN.sz=0;return}
     touches.delete(e.pointerId);
   };
-  pads.addEventListener('pointerup',up);pads.addEventListener('pointercancel',up);
+  pads.addEventListener('pointerup',up);pads.addEventListener('pointercancel',up);pads.addEventListener('lostpointercapture',up);
   addEventListener('contextmenu',e=>e.preventDefault());
   /* buttons */
   function hold(id,key){
-    const el=$(id);
-    el.addEventListener('pointerdown',e=>{el.setPointerCapture(e.pointerId);ui[key]=true;el.classList.add('down');if(key==='jump')IN.jumpPressed=true;Snd.resume();keyUpdate();e.preventDefault()});
-    const off=e=>{ui[key]=false;el.classList.remove('down');keyUpdate()};
-    el.addEventListener('pointerup',off);el.addEventListener('pointercancel',off);
+    const el=$(id);let pid=null,sx=0,sy=0,lx=0,ly=0,drag=false;
+    /* a finger resting on Jump (to fly), Magic or Sprint can also slide to turn the camera, so a two-thumb player is never locked out of the view */
+    el.addEventListener('pointerdown',e=>{try{el.setPointerCapture(e.pointerId)}catch(x){}pid=e.pointerId;sx=lx=e.clientX;sy=ly=e.clientY;drag=false;
+      ui[key]=true;el.classList.add('down');if(key==='jump')IN.jumpPressed=true;Snd.resume();keyUpdate();e.preventDefault()});
+    el.addEventListener('pointermove',e=>{if(e.pointerId!==pid||!ui[key])return;
+      if(!drag&&Math.hypot(e.clientX-sx,e.clientY-sy)>10)drag=true;
+      if(drag){CAM.yaw-=(e.clientX-lx)*.0075;CAM.pitch=clamp(CAM.pitch+(e.clientY-ly)*.005,T.cam.minP,T.cam.maxP)}
+      lx=e.clientX;ly=e.clientY});
+    const off=e=>{if(e&&e.pointerId!=null&&pid!=null&&e.pointerId!==pid)return;pid=null;drag=false;ui[key]=false;el.classList.remove('down');keyUpdate()};
+    el.addEventListener('pointerup',off);el.addEventListener('pointercancel',off);el.addEventListener('lostpointercapture',off);
   }
   hold('btnJump','jump');hold('btnMagic','magic');hold('btnSprint','sprint');
   $('startBtn').addEventListener('click',()=>clOpen('title'));
@@ -4367,11 +4475,11 @@ function bindInput(){
   $('mute').addEventListener('click',toggleMute);$('wire').addEventListener('click',toggleWire);
   $('act').addEventListener('click',()=>interact());
   $('panelCard').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b||b.disabled)return;const f=PANEL[b.dataset.a];if(f)f(b.dataset.v)});
-  $('atlasList').addEventListener('click',e=>{const t=e.target.closest('[data-t]');if(t){S.tab=t.dataset.t;openJournal()}});
+  $('atlasList').addEventListener('click',e=>{const t=e.target.closest('[data-t]');if(t){S.tab=t.dataset.t;openJournal();return}const bb=e.target.closest('[data-buy]');if(bb&&!bb.disabled)shopBuy(bb.dataset.buy)});
   $('atlasBtn').addEventListener('click',()=>toggleAtlas());$('atlasClose').addEventListener('click',()=>toggleAtlas(false));
   $('again').addEventListener('click',()=>{eraseSave();location.reload()});
   $('keep').addEventListener('click',()=>{$('end').classList.remove('on')});
-  document.addEventListener('visibilitychange',()=>{if(document.hidden){Snd.humStop();saveGame()}});
+  document.addEventListener('visibilitychange',()=>{if(document.hidden){for(const k in KEYS)KEYS[k]=false;ui.sprint=ui.magic=ui.jump=false;IN.sx=IN.sz=0;keyUpdate();Snd.humStop();saveGame()}});
   addEventListener('pagehide',saveGame);
 }
 function toggleWire(){wireOn=!wireOn;$('wire').classList.toggle('active',wireOn)}
